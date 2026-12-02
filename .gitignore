@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.npm-cache/
+.backups/
+.env
+.env.*
+!.env.example
+supabase/.temp/
+supabase/functions/.env
+*.log

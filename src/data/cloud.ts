@@ -1,0 +1,90 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import type { Entry } from '../../supabase/functions/_shared/rhythm/records.ts'
+import { isNewer } from '../../supabase/functions/_shared/rhythm/records.ts'
+import { parseEntry } from './backup'
+
+const url = import.meta.env.VITE_SUPABASE_URL
+const publicKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+const vapid = import.meta.env.VITE_VAPID_PUBLIC_KEY
+export const supabase = url && publicKey ? createClient(url, publicKey) : null
+export const pushConfigured = Boolean(supabase && vapid)
+type Row = { record_key: string; kind: Entry['kind']; version: number; writer: string; payload: unknown }
+
+async function readRecords(client: SupabaseClient, userId: string) {
+  const server: Entry[] = []
+  let last = ''
+  for (;;) {
+    const { data, error } = await client.from('rhythm_records')
+      .select('record_key,kind,version,writer,payload').eq('user_id', userId).gt('record_key', last)
+      .order('record_key').limit(500)
+    if (error) throw error
+    const batch = data as Row[]
+    for (const row of batch) server.push(parseEntry({ key: row.record_key, kind: row.kind, version: row.version, writer: row.writer, value: row.payload }))
+    if (batch.length < 500) break
+    last = batch[batch.length - 1].record_key
+  }
+  return server
+}
+
+export async function reconcile(userId: string, local: Entry[], client = supabase) {
+  if (!client) return []
+  const server = await readRecords(client, userId)
+  const cloud = new Map(server.map(entry => [entry.key, entry]))
+  const push = local.filter(entry => isNewer(entry, cloud.get(entry.key)))
+  for (let i = 0; i < push.length; i += 100) {
+    const { error } = await client.rpc('merge_rhythm_records', { expected_user: userId, changes: push.slice(i, i + 100) })
+    if (error) throw error
+  }
+  // Read authoritative results after writes, including transactions won by another device.
+  return push.length ? readRecords(client, userId) : server
+}
+
+function webPushSupport() {
+  if (!window.isSecureContext || !('serviceWorker' in navigator)) throw new Error('Уведомления доступны в безопасном контексте HTTPS или localhost.')
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches && !(navigator as Navigator & { standalone?: boolean }).standalone) {
+    throw new Error('На iPhone откройте приложение с домашнего экрана после установки через Safari.')
+  }
+  if (!('PushManager' in window) || !('Notification' in window)) throw new Error('Этот браузер не поддерживает Web Push.')
+}
+async function registration() {
+  const sw = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
+  if (!sw?.active) throw new Error('Откройте собранную PWA и дождитесь активации Service Worker.')
+  return sw
+}
+export async function subscribePush(userId: string) {
+  webPushSupport()
+  if (!supabase || !vapid) throw new Error('Сначала настройте облако и публичный ключ Web Push.')
+  const permission = await Notification.requestPermission()
+  if (permission !== 'granted') throw new Error('Разрешите уведомления в настройках устройства и повторите попытку.')
+  const sw = await registration()
+  const bytes = Uint8Array.from(atob(vapid.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(vapid.length / 4) * 4, '=')), c => c.charCodeAt(0))
+  let subscription = await sw.pushManager.getSubscription()
+  const currentKey = subscription?.options.applicationServerKey
+  if (subscription && currentKey && new Uint8Array(currentKey).toString() !== bytes.toString()) {
+    await subscription.unsubscribe()
+    subscription = null
+  }
+  subscription ??= await sw.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes })
+  const { error } = await supabase.rpc('save_rhythm_subscription', { expected_user: userId, subscription: subscription.toJSON() })
+  if (error) throw error
+}
+export async function unsubscribePush(userId: string) {
+  if (!supabase || !('serviceWorker' in navigator)) return
+  const sw = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
+  const subscription = await sw?.pushManager?.getSubscription()
+  if (!subscription) return
+  try {
+    const { error } = await supabase.from('rhythm_subscriptions').delete().eq('user_id', userId).eq('endpoint', subscription.endpoint)
+    if (error) throw error
+  } finally {
+    // Disable delivery to the current browser even when the device is offline during sign-out.
+    await subscription.unsubscribe()
+  }
+}
+export async function testPush() {
+  webPushSupport()
+  const subscription = await (await registration()).pushManager.getSubscription()
+  if (!subscription) throw new Error('Сначала подключите это устройство к уведомлениям.')
+  const { data, error } = await supabase!.functions.invoke('rhythm-push', { body: { endpoint: subscription.endpoint } })
+  if (error || !data?.ok) throw new Error('Сервер не принял тест. Проверьте подписку и настройки функции rhythm-push.')
+}
