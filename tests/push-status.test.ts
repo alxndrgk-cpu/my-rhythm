@@ -80,6 +80,16 @@ describe('Статус Web Push устройства', () => {
     expect(await check()).toBe('connected')
   })
 
+  it('читает подписку iOS прямо из регистрации при неполных данных разрешения и параметров', async () => {
+    vi.stubGlobal('window', { isSecureContext: true })
+    vi.stubGlobal('Notification', { permission: 'default', requestPermission })
+    getSubscription.mockResolvedValue({ endpoint, expirationTime: null })
+    expect(await check()).toBe('connected')
+    expect(requestPermission).not.toHaveBeenCalled()
+    getSubscription.mockResolvedValue(null)
+    expect(await check()).toBe('disconnected')
+  })
+
   it('не считает подписку отключённой при недоступности сети или API', async () => {
     expect(await check(false)).toBe('unavailable')
     expect(mocks.from).not.toHaveBeenCalled()

@@ -58,16 +58,16 @@ function vapidKeyBytes(key: string) {
 export type PushStatus = 'connected' | 'disconnected' | 'unavailable'
 
 export async function readPushStatus(userId: string, online: boolean, signal: AbortSignal): Promise<PushStatus> {
-  if (!supabase || !vapid) return 'disconnected'
-  try { webPushSupport() } catch { return 'disconnected' }
-  if (Notification.permission !== 'granted') return 'disconnected'
+  if (!supabase || !vapid || !navigator.serviceWorker) return 'disconnected'
+  if (typeof Notification !== 'undefined' && Notification.permission === 'denied') return 'disconnected'
 
   try {
     const sw = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
-    if (!sw?.active) return 'disconnected'
+    if (!sw?.active || !sw.pushManager) return 'disconnected'
     const subscription = await sw.pushManager.getSubscription()
     if (!subscription || (subscription.expirationTime != null && subscription.expirationTime <= Date.now())) return 'disconnected'
-    const currentKey = subscription.options.applicationServerKey
+    // Read the installed worker's subscription even when WebKit omits optional metadata.
+    const currentKey = subscription.options?.applicationServerKey
     if (currentKey && new Uint8Array(currentKey).toString() !== vapidKeyBytes(vapid).toString()) return 'disconnected'
     if (!online) return 'unavailable'
 
