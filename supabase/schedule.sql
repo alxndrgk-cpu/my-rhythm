@@ -12,7 +12,7 @@ select cron.schedule(
         'X-Rhythm-Cron', (select decrypted_secret from vault.decrypted_secrets where name = 'rhythm_cron_token')
       ),
       body := '{}'::jsonb,
-      timeout_milliseconds := 5000
+      timeout_milliseconds := 30000
     )
     where (select count(*) from vault.decrypted_secrets where name in ('rhythm_project_url', 'rhythm_cron_token')) = 2;
   $job$

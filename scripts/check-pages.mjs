@@ -17,6 +17,11 @@ const api = URL.parse(env.VITE_SUPABASE_URL || '')
 check(api?.protocol === 'https:' && api.href === api.origin + '/', 'Укажите HTTPS-адрес проекта в VITE_SUPABASE_URL.')
 check(/^sb_publishable_[A-Za-z0-9_-]+$/.test(env.VITE_SUPABASE_PUBLISHABLE_KEY || ''),
   'Для публикации укажите только Supabase Publishable Key в VITE_SUPABASE_PUBLISHABLE_KEY.')
+const vapid = env.VITE_VAPID_PUBLIC_KEY
+if (vapid) {
+  check(/^B[A-Za-z0-9_-]{86}$/.test(vapid) && Buffer.from(vapid, 'base64url').toString('base64url') === vapid,
+    'VITE_VAPID_PUBLIC_KEY должен содержать публичный ключ VAPID в формате base64url.')
+}
 
 function listFiles(dir, prefix = '') {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -61,6 +66,7 @@ check(cached.has('./') && files.filter(file => file !== 'sw.js').every(file => c
 const chunks = files.filter(file => file.endsWith('.js')).map(read)
 check(chunks.some(chunk => chunk.includes(api.origin)) && chunks.some(chunk => chunk.includes(env.VITE_SUPABASE_PUBLISHABLE_KEY)),
   'В сборке отсутствует конфигурация Supabase.')
+if (vapid) check(chunks.some(chunk => chunk.includes(vapid)), 'В сборке отсутствует публичный ключ VAPID.')
 check(!chunks.some(chunk => /\bsb_secret_[a-z0-9_-]{20,}\b|postgres(?:ql)?:\/\/[^"'\s]+@/i.test(chunk)),
   'Сборка содержит строку, похожую на закрытый ключ или адрес базы данных.')
 

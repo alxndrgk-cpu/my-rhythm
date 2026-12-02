@@ -201,4 +201,32 @@ describe('Клиент Supabase с локальным транспортом и 
     const records = await reconcile(alice, [], owner)
     expect(records.find(entry => entry.key === entryKey('draft', draft.id))?.value).toBeNull()
   }, 10_000)
+
+  it('изолирует Web Push-подписку и защищает от повторной отправки одного напоминания', async () => {
+    const endpoint = 'https://web.push.apple.com/test-subscription'
+    const subscription = { endpoint, keys: { p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) } }
+    await db.exec('set role authenticated')
+    try {
+      await db.query("select set_config('request.jwt.claim.sub', $1, false)", [alice])
+      await db.query('select public.save_rhythm_subscription($1::uuid, $2::jsonb)', [alice, JSON.stringify(subscription)])
+      await db.query('select public.save_rhythm_subscription($1::uuid, $2::jsonb)', [alice, JSON.stringify(subscription)])
+      expect((await db.query('select endpoint from public.rhythm_subscriptions')).rows).toEqual([{ endpoint }])
+
+      await db.query("select set_config('request.jwt.claim.sub', $1, false)", [bob])
+      expect((await db.query('select endpoint from public.rhythm_subscriptions')).rows).toEqual([])
+      await expect(db.query('select public.save_rhythm_subscription($1::uuid, $2::jsonb)', [bob, JSON.stringify(subscription)]))
+        .rejects.toMatchObject({ code: '42501' })
+
+      await db.exec('reset role; set role service_role')
+      const claim = (kind: 'morning' | 'evening') => db.query(
+        'insert into public.rhythm_notifications (user_id, endpoint, target_day, kind) values ($1, $2, $3, $4)',
+        [alice, endpoint, plan.date, kind],
+      )
+      await claim('morning')
+      await expect(claim('morning')).rejects.toMatchObject({ code: '23505' })
+      await claim('evening')
+    } finally {
+      await db.exec('reset role')
+    }
+  })
 })

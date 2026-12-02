@@ -1,22 +1,14 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.120.0'
 import webPush from 'npm:web-push@3.6.7'
-import { exerciseMap } from '../_shared/rhythm/catalog.ts'
-import { addDays, todayAt, ZONE } from '../_shared/rhythm/model.ts'
-import { buildSchedule } from '../_shared/rhythm/planner.ts'
 import { unpack, type Entry } from '../_shared/rhythm/records.ts'
+import { dueReminders } from './reminders.ts'
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
   auth: { persistSession: false, autoRefreshToken: false },
 })
 const allowedOrigins = (Deno.env.get('RHYTHM_ALLOWED_ORIGINS') ?? '').split(',').map(value => value.trim()).filter(Boolean)
-const minute = new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 type Subscription = { user_id: string; endpoint: string; subscription: Parameters<typeof webPush.sendNotification>[0] }
 type Row = { record_key: string; kind: Entry['kind']; version: number; writer: string; payload: Entry['value'] }
-type ReminderType = 'morning' | 'evening'
-function plural(value: number, forms: [string, string, string]) {
-  const end = value % 10, last = value % 100
-  return forms[last >= 11 && last <= 14 ? 2 : end === 1 ? 0 : end >= 2 && end <= 4 ? 1 : 2]
-}
 
 async function authorizedCron(candidate: string) {
   const secret = Deno.env.get('RHYTHM_CRON_TOKEN')
@@ -66,42 +58,23 @@ async function records(userId: string) {
   }
 }
 async function processUser(userId: string, subs: Subscription[], now: Date) {
-  const today = todayAt(now)
-  const tomorrow = addDays(today, 1)
-  const user = await records(userId)
-  const exercises = exerciseMap(user.exercises)
-  const scheduled = buildSchedule(user.program, exercises, user.plans, user.history, user.drafts, today, tomorrow)
-  const recentTimes = new Set(Array.from({ length: 5 }, (_, index) => new Date(now.getTime() - 60000 * index))
-    .filter(candidate => todayAt(candidate) === today).map(candidate => minute.format(candidate)))
-  return await Promise.all((['morning', 'evening'] as const).map(async (kind: ReminderType) => {
-    const reminder = user.preferences[kind]
-    if (!reminder.enabled || !recentTimes.has(reminder.time)) return 0
-    const date = kind === 'morning' ? today : tomorrow
-    const plan = scheduled.plans.get(date)
-    if (plan?.status !== 'planned' || !plan.items.length || user.history.some(run => run.date === date) || user.drafts.some(draft => draft.date === date)) return 0
-    const [first] = plan.items
-    const names = plan.items.map(target => (target.exerciseId === 'curl' && kind === 'evening' ? 'бицепс' :
-      exercises.get(target.exerciseId)?.name.toLocaleLowerCase('ru') ?? '')).filter(Boolean)
-    if (!names.length) return 0
-    const isTimed = exercises.get(first.exerciseId)?.metric === 'time'
-    const target = isTimed ? first.seconds + ' ' + plural(first.seconds, ['секунде', 'секунды', 'секунд']) :
-      first.reps + ' ' + plural(first.reps, ['повторению', 'повторения', 'повторений'])
-    const suffix = kind === 'evening' && names.length === 1 ? '. ' + first.sets + ' ' + plural(first.sets, ['подход', 'подхода', 'подходов']) + ' по ' + target : ''
-    const body = ((kind === 'morning' ? 'Сегодня тренировка: ' : 'Завтра тренировка: ') + names.join(', ') + suffix).slice(0, 240)
-    const outcomes = await Promise.all(subs.map(async sub => {
-      const claim = await admin.from('rhythm_notifications').insert({ user_id: userId, endpoint: sub.endpoint, target_day: date, kind })
-      if (claim.error?.code === '23505') return 0
-      if (claim.error) throw claim.error
-      let state = 'sent'
-      try { await send(sub, body, 'rhythm-' + kind + '-' + date, date) }
-      catch { state = 'failed' }
-      const update = await admin.from('rhythm_notifications').update({ state })
-        .eq('user_id', userId).eq('endpoint', sub.endpoint).eq('target_day', date).eq('kind', kind)
-      if (update.error) throw update.error
-      return state === 'sent' ? 1 : 0
-    }))
-    return outcomes.reduce<number>((sum, value) => sum + value, 0)
-  })).then(result => result.reduce((sum, value) => sum + value, 0))
+  const reminders = dueReminders(await records(userId), now)
+  const outcomes = await Promise.allSettled(reminders.flatMap(({ kind, date, body }) => subs.map(async sub => {
+    const claim = await admin.from('rhythm_notifications').insert({ user_id: userId, endpoint: sub.endpoint, target_day: date, kind })
+    if (claim.error?.code === '23505' || claim.error?.code === '23503') return 'skipped'
+    if (claim.error) throw claim.error
+    let state: 'sent' | 'failed' = 'sent'
+    try { await send(sub, body, 'rhythm-' + kind + '-' + date, date) }
+    catch { state = 'failed' }
+    const update = await admin.from('rhythm_notifications').update({ state })
+      .eq('user_id', userId).eq('endpoint', sub.endpoint).eq('target_day', date).eq('kind', kind)
+    if (update.error) throw update.error
+    return state
+  })))
+  return {
+    sent: outcomes.filter(outcome => outcome.status === 'fulfilled' && outcome.value === 'sent').length,
+    failures: outcomes.filter(outcome => outcome.status === 'rejected' || outcome.value === 'failed').length,
+  }
 }
 
 Deno.serve(async request => {
@@ -134,8 +107,10 @@ Deno.serve(async request => {
       for (let i = 0; i < users.length; i += 8) {
         const results = await Promise.allSettled(users.slice(i, i + 8).map(([id, rows]) => processUser(id, rows, now)))
         for (const result of results) {
-          if (result.status === 'fulfilled') sent += result.value
-          else failures++
+          if (result.status === 'fulfilled') {
+            sent += result.value.sent
+            failures += result.value.failures
+          } else failures++
         }
       }
       return json({ ok: failures === 0, sent, failures }, failures ? 503 : 200)

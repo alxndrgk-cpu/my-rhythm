@@ -65,9 +65,24 @@ Remove-Item Env:MY_RHYTHM_TEST_HOSTED
 
 Сетевой набор проверяет запрет анонимного доступа, изоляцию аккаунтов, двусторонний обмен и восстановление после имитации разрыва сети. Рабочий журнал в сетевом наборе не участвует. [Результаты облачной проверки](SUPABASE_REPORT.md).
 
+Для проверки опубликованной версии также установите `MY_RHYTHM_TEST_PUBLISHED=1` перед запуском и затем удалите эту переменную из окружения PowerShell. Режим проверяет HTTPS-сборку и добавляет адрес GitHub Pages в заголовок `Origin` запросов к Supabase.
+
 Миграция создаёт три таблицы с RLS и двумя функциями записи. При применении через SQL Editor и последующем переходе на CLI сначала сверьте таблицы и отметьте версию `20261201000000` как применённую через `supabase migration repair --status applied`. Серверный ключ Supabase доступен внутри Edge Function из окружения платформы. [Справочник Supabase CLI](https://supabase.com/docs/reference/cli).
 
 ### 2. Web Push и серверный планировщик
+
+Для проекта `dzbhrqmpusezyhnfumcr` пара VAPID и отдельный токен cron хранятся на ПК владельца в `%LOCALAPPDATA%\MyRhythm\WebPush\server.env` вне проектной папки. Чтобы повторно развернуть функцию или восстановить конфигурацию, войдите из PowerShell командой `npx.cmd --yes supabase login`. В браузере подтвердите вход в учётную запись владельца проекта. Если CLI попросит код подтверждения, введите его в том же PowerShell.
+
+Если восстанавливаете конфигурацию вручную, используйте тот же файл, чтобы уже подключённые устройства сохранили подписку. Перейдите в [панель проекта Supabase](https://supabase.com/dashboard/project/dzbhrqmpusezyhnfumcr). В **Edge Functions → Secrets** можно добавить пары из файла через **Add another → Save** или выполнить загрузку из папки `MyRhythm`:
+
+```powershell
+npx.cmd --yes supabase secrets set --project-ref dzbhrqmpusezyhnfumcr --env-file "$env:LOCALAPPDATA\MyRhythm\WebPush\server.env"
+npx.cmd --yes supabase functions deploy rhythm-push --project-ref dzbhrqmpusezyhnfumcr --use-api
+```
+
+В **Integrations → Vault → Add secret** сохраните `rhythm_project_url` со значением `https://dzbhrqmpusezyhnfumcr.supabase.co` и `rhythm_cron_token` со значением `RHYTHM_CRON_TOKEN` из готового файла. Если записи с такими именами уже есть, отредактируйте их. Вставлять токен в SQL Editor не требуется. Затем откройте **SQL Editor → New query**, вставьте содержимое `supabase/schedule.sql` и нажмите **Run**. В **Integrations → Cron** проверьте активную задачу `my-rhythm-reminders` и её запуски. Публичный ключ уже записан в переменную `VITE_VAPID_PUBLIC_KEY` в **GitHub → Settings → Secrets and variables → Actions → Variables**. После проверки функции и задания cron откройте вкладку **Actions → Публикация «Мой ритм» → Run workflow**. [Секреты Edge Functions](https://supabase.com/docs/guides/functions/secrets), [Supabase Vault](https://supabase.com/docs/guides/database/vault), [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart).
+
+#### Настройка для другого проекта Supabase
 
 1. Сгенерируйте пару VAPID и отдельный случайный токен планировщика. Команды выводят значения в вашу локальную консоль. Сохраните их в менеджере паролей.
 
@@ -82,7 +97,7 @@ node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('h
    | --- | --- |
    | `RHYTHM_VAPID_PUBLIC` | Публичный VAPID-ключ |
    | `RHYTHM_VAPID_PRIVATE` | Приватный VAPID-ключ |
-   | `RHYTHM_VAPID_SUBJECT` | Контакт оператора вида `mailto:you@example.com` |
+   | `RHYTHM_VAPID_SUBJECT` | Контакт оператора вида `mailto:you@example.com` или действующий публичный HTTPS-адрес приложения |
    | `RHYTHM_CRON_TOKEN` | Сгенерированный токен |
    | `RHYTHM_ALLOWED_ORIGINS` | `http://127.0.0.1:4180` и, позднее, `https://ИМЯ.github.io`, через запятую. Origin содержит схему и хост без пути. |
 
@@ -95,7 +110,12 @@ npx.cmd --yes supabase functions deploy rhythm-push --project-ref PROJECT_REF --
 ```
 
 4. В **Integrations → Vault** добавьте две записи: `rhythm_project_url` с URL Supabase и `rhythm_cron_token` с тем же токеном, который сохранён в Edge Function. В **SQL Editor** выполните содержимое `supabase/schedule.sql`. Проверьте, что в **Integrations → Cron** активна задача `my-rhythm-reminders`. Сервер проверяет расписание каждую минуту. [Планирование Edge Functions](https://supabase.com/docs/guides/functions/schedule-functions), [Supabase Vault](https://supabase.com/docs/guides/database/vault).
-5. Войдите в приложении и нажмите **Настройки → Напоминания → Подключить это устройство**. Подтвердите системный запрос. Нажмите **Проверить уведомления**. Для проверки плановой доставки поменяйте время напоминания на ближайшую минуту с тренировкой и закройте приложение после успешной синхронизации.
+#### Проверка на iPhone
+
+1. После публикации откройте «Мой ритм» с домашнего экрана при включённом интернете и войдите. Если видно сообщение о ненастроенном сервере, закройте окно приложения и откройте его снова, чтобы получить новую сборку.
+2. Откройте **Настройки → Напоминания → Подключить это устройство**. Нажмите **Разрешить** в системном запросе, затем **Проверить уведомления**. Уведомление проверяет доставку именно на подключённое устройство.
+3. В системных **Настройках → Уведомления → Мой ритм** включите **Экран блокировки**. Если активен режим фокусирования, разрешите уведомления приложения для этого режима. [Web Push на iOS](https://webkit.org/blog/13878/).
+4. Для утренней проверки выберите день с запланированной тренировкой на сегодня. Для вечерней нужна запланированная тренировка на завтра. Установите время нужного напоминания на две-три минуты вперёд по времени Иркутска, нажмите **Сохранить время** и дождитесь синхронизации. Сверните приложение и заблокируйте телефон. После проверки верните привычное время.
 
 Утренний тип проверяет план на сегодня, вечерний — план на завтра. По умолчанию используются 09:00 и 21:00 по Иркутску. Уникальный ключ даты, типа и устройства исключает повторную отправку при повторном вызове cron. Сервер опирается на последние синхронизированные записи. Если тренировка завершена офлайн, сервер узнает об этом после синхронизации.
 
