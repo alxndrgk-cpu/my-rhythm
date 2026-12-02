@@ -3,7 +3,7 @@ import { BookOpen, KeyRound } from 'lucide-react'
 import { accessRequest, readDocuments, type AccessKind, type AccessStatus, type LegalDocuments } from '../data/access'
 import { supabase } from '../data/cloud'
 import type { Rhythm } from '../data/useRhythm'
-import { invitationNotice, privacyDraft, termsDraft } from '../domain/legal'
+import { invitationNotice } from '../domain/legal'
 import { ZONE } from '../../supabase/functions/_shared/rhythm/model.ts'
 import { Modal } from './common'
 
@@ -40,8 +40,13 @@ export function LegalLinks({ documents }: { documents?: LegalDocuments }) {
       event.preventDefault(); setExpanded(expanded === kind ? undefined : kind)
     }}>{kind === 'terms' ? 'Пользовательское соглашение' : 'Политика обработки персональных данных'}</a>
       <section id={panel} hidden={expanded !== kind}>
-        <p className="muted">{document ? `Версия ${document.version} · ${accessDate(document.published_at)}` : 'Проект документа · на согласовании'}</p>
-        <div className="legal-text">{document?.body ?? (kind === 'terms' ? termsDraft : privacyDraft)}</div>
+        {document ? <>
+          <p className="muted">Версия {document.version} · опубликовано {accessDate(document.published_at)}
+            {document.effective_on && ` · действует с ${document.effective_on.split('-').reverse().join('.')}`}</p>
+          {document.operator_name && <p>Владелец приложения — {document.operator_name}</p>}
+          {document.contact_email && <p><a className="text-link" href={'mailto:' + document.contact_email}>{document.contact_email}</a></p>}
+          <div className="legal-text">{document.body}</div>
+        </> : <p className="muted">Утверждённая редакция пока недоступна.</p>}
       </section>
     </div>
   })}</div>

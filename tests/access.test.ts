@@ -14,6 +14,8 @@ const session = 'a'.repeat(64), secret = 'b'.repeat(64), userTicket = 'c'.repeat
 const digest = (input: string) => createHash('sha256').update(input).digest('hex')
 const db = new PGlite()
 const published = { approved: true, terms: { version: 't1', body: 'Тестовое соглашение' }, privacy: { version: 'p1', body: 'Тестовая политика', requires_consent: true } }
+const metadata = { operator_name: 'Тестовый оператор', contact_email: 'qa@fixture.example.edu' }
+const draftFor = (copy = published) => ({ ...metadata, terms: { ...copy.terms, effective_on: '2020-02-29' }, privacy: { ...copy.privacy, effective_on: '2020-02-29' } })
 
 beforeAll(async () => {
   await db.exec(`
@@ -28,7 +30,7 @@ beforeAll(async () => {
     grant usage on schema auth to authenticated;
   `)
   for (const id of [owner, grandfathered, tester]) await db.query('insert into auth.users(id,email,email_confirmed_at) values($1,$2,now())', [id, id + '@example.test'])
-  for (const file of ['20261201000000_rhythm.sql', '20261202000000_rhythm_history_edits.sql', '20261202010000_rhythm_access.sql']) {
+  for (const file of ['20261201000000_rhythm.sql', '20261202000000_rhythm_history_edits.sql', '20261202010000_rhythm_access.sql', '20261202020000_rhythm_legal_drafts.sql']) {
     await db.exec(await readFile('supabase/migrations/' + file, 'utf8'))
   }
 }, 20000)
@@ -41,6 +43,13 @@ const changeRole = async (role: 'authenticated' | 'anon' | 'service_role', id = 
 }
 const admin = (action: string, data: unknown = {}, by = owner, binding = session, token = secret) =>
   query<Record<string, unknown>>('select public.rhythm_admin_command($1,$2,$3,$4,$5::jsonb) as result', [by, binding, digest(token), action, JSON.stringify(data)])
+const revision = async () => (await admin('overview')).drafts as { revision: number; payload: unknown }
+const saveDraft = async (draft: ReturnType<typeof draftFor>) => {
+  const previous = (await revision()).revision
+  await admin('save_drafts', { draft, expected_revision: previous })
+  return previous + 1
+}
+const saveAndPublish = async (copy = published) => admin('documents', { approved: true, expected_revision: await saveDraft(draftFor(copy)) })
 const prepare = (ticket: string, email: string, code: string, accepted = true, consent = true) =>
   query<boolean>('select public.rhythm_access_prepare($1,$2,$3,\'t1\',\'p1\',$4,$5) as result', [email, digest(code), digest(ticket), accepted, consent])
 const signup = (id: string, email: string, ticket?: string, anonymous = false) => db.query(`insert into auth.users(id,email,raw_user_meta_data,encrypted_password,is_anonymous)
@@ -57,7 +66,7 @@ beforeEach(async () => {
   await db.exec('begin')
   await query('select rhythm_private.enable_access($1,$2::uuid[]) as result', [owner, [owner, grandfathered]])
   await query('select public.rhythm_admin_open($1,$2,$3) as result', [owner, session, digest(secret)])
-  await admin('documents', published)
+  await saveAndPublish()
   await admin('policy', { paused: false, user_limit: null })
 })
 afterEach(async () => { await db.exec('rollback') })
@@ -173,8 +182,8 @@ describe('Серверный доступ и приватность', () => {
   })
 
   it('сохраняет версии документов и ограничивает перебор даже при смене сетевого признака', async () => {
-    await fails(() => admin('documents', { ...published, terms: { ...published.terms, body: 'Подмена' } }), '22023')
-    await admin('documents', { ...published, terms: { version: 't2', body: 'Новая версия' } })
+    await fails(() => saveAndPublish({ ...published, terms: { ...published.terms, body: 'Подмена' } }), '22023')
+    await saveAndPublish({ ...published, terms: { version: 't2', body: 'Новая версия' } })
     await changeRole('authenticated', grandfathered)
     await fails(() => query("select public.rhythm_access_acknowledge('t1','p1',true,true) as result"), '22023')
     await query("select public.rhythm_access_acknowledge('t2','p1',true,true) as result")
@@ -184,6 +193,47 @@ describe('Серверный доступ и приватность', () => {
       const allowed = await query("select public.rhythm_access_throttle('password',$1,$2) as result", [digest(owner), digest(String(index))])
       expect(allowed).toBe(index < 5)
     }
+  })
+
+  it('сохраняет неполный проект отдельно, защищает его от конкурирующих правок и не меняет принятые версии', async () => {
+    await db.exec('update rhythm_private.access_policy set registration_paused = true')
+    await changeRole('authenticated', grandfathered)
+    await query("select public.rhythm_access_acknowledge('t1','p1',true,true) as result")
+    await db.exec('reset role')
+    const incomplete = { ...draftFor(), operator_name: '', contact_email: '', terms: { version: '', body: 'Закрытый черновик', effective_on: '' } }
+    const saved = await saveDraft(incomplete)
+    expect(await revision()).toMatchObject({ revision: saved, payload: incomplete })
+    await fails(() => admin('save_drafts', { expected_revision: saved - 1, draft: draftFor() }), '40001')
+    await fails(() => admin('documents', { expected_revision: saved, approved: true }), '22023')
+    await fails(() => admin('documents', published), '40001')
+    const legal = await query('select public.rhythm_access_documents() as result')
+    expect(legal).toMatchObject({ open: false, terms: { version: 't1', body: published.terms.body }, privacy: { version: 'p1' } })
+    expect(JSON.stringify(legal)).not.toContain('Закрытый черновик')
+    await changeRole('authenticated', grandfathered)
+    expect(await status()).toMatchObject({ status: 'active', kind: 'permanent', terms_accepted: true, privacy_accepted: true })
+    await fails(() => query('select * from rhythm_private.legal_drafts'))
+    await fails(() => admin('overview'))
+  })
+
+  it('отклоняет незаполненные и фиктивные поля, пометки и будущие даты атомарно', async () => {
+    const ready = draftFor({ ...published, terms: { version: 't2', body: 'Тест новой редакции' } })
+    for (const invalid of [{ ...ready, operator_name: 'Будет заполнено владельцем перед публикацией' },
+      { ...ready, contact_email: '' }, { ...ready, contact_email: 'owner@example.com' },
+      { ...ready, privacy: { ...ready.privacy, effective_on: '' } }, { ...ready, privacy: { ...ready.privacy, version: '' } },
+      { ...ready, privacy: { ...ready.privacy, effective_on: '2999-12-31' } },
+      { ...ready, privacy: { ...ready.privacy, body: '[[Раздел нуждается в проверке]]' } }]) {
+      const saved = await saveDraft(invalid)
+      await fails(() => admin('documents', { expected_revision: saved, approved: true }), '22023')
+      expect(await query("select count(*)::integer as result from rhythm_private.documents where kind='terms' and version='t2'")).toBe(0)
+    }
+    const saved = await saveDraft(ready)
+    await fails(() => admin('documents', { expected_revision: saved, approved: false }), '22023')
+    await admin('documents', { expected_revision: saved, approved: true })
+    expect(await query('select public.rhythm_access_documents() as result')).toMatchObject({ terms: {
+      version: 't2', effective_on: '2020-02-29', ...metadata, published_at: expect.any(String),
+    } })
+    await changeRole('service_role')
+    await fails(() => query("select rhythm_private.rhythm_admin_command(null,null,null,'documents','{}') as result"))
   })
 })
 

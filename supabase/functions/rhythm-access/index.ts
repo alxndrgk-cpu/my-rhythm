@@ -32,7 +32,7 @@ const invite = (value: unknown) => {
   const code = str(value, 80).replace(/[\s-]/g, '').toLowerCase()
   return /^[a-f0-9]{32}$/.test(code) ? code : ''
 }
-const management = new Set(['overview', 'invite', 'revoke', 'grant', 'block', 'policy', 'documents', 'close'])
+const management = new Set(['overview', 'invite', 'revoke', 'grant', 'block', 'policy', 'save_drafts', 'documents', 'close'])
 const unavailable = 'Код не подходит или сейчас недоступен.'
 const maxBody = 262_144
 
@@ -131,6 +131,7 @@ Deno.serve(async request => {
     const result = await backend.rpc('rhythm_admin_command', { p_user: userId, p_session, p_ticket_hash: await hash(input.ticket as string),
       p_action: action, p_data })
     if (result.error?.code === '42501') return reply({ error: 'Войдите в панель заново.' }, 403)
+    if (result.error?.code === '40001') return reply({ error: 'Черновик изменился. Откройте панель заново и сверяйте правки с сохранённой версией.' }, 409)
     if (result.error?.code.startsWith('22') || result.error?.code.startsWith('23')) return reply({ error: 'Операция отклонена. Проверьте значения и текущий статус.' }, 400)
     if (result.error) throw result.error
     return reply(code ? { ...result.data, code: code.match(/.{8}/g)!.join('-').toUpperCase() } : result.data)

@@ -10,7 +10,8 @@ export interface ConnectionAccess {
   activated_at: string | null; expires_at: string | null; server_at: string
   terms_accepted: boolean; privacy_accepted: boolean
 }
-export interface LegalVersion { kind: 'terms' | 'privacy'; version: string; body: string; requires_consent: boolean; published_at: string }
+export interface LegalVersion { kind: 'terms' | 'privacy'; version: string; body: string; requires_consent: boolean; published_at: string
+  operator_name?: string | null; contact_email?: string | null; effective_on?: string | null }
 export interface LegalDocuments { open: boolean; terms: LegalVersion | null; privacy: LegalVersion | null }
 export const offlineTrust = 15 * 60_000
 
