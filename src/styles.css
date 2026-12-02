@@ -252,6 +252,11 @@ legend { margin-bottom: 6px; }
 .settings-card { display: grid; gap: 12px; }
 .settings-card .section-head { margin-bottom: 0; }
 .settings-card .lined-row { padding-bottom: 0; }
+.legal-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .6rem; font-size: .9rem; line-height: 1.55; }
+.admin-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.admin-counts dt { color: var(--muted); font-size: .8rem; }
+.admin-counts dd { margin: 0; font-size: 1.4rem; font-weight: 700; }
+.admin-email { min-width: 0; overflow-wrap: anywhere; }
 .reminder-row { display: flex; justify-content: space-between; align-items: center; gap: 7px; }
 .reminder-row input[type=time] { width: 101px; max-width: 100%; }
 .push-connected { display: flex; align-items: center; gap: 8px; color: var(--green); font-weight: 700; padding: 8px 0; }

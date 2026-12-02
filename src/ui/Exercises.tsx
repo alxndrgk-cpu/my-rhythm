@@ -49,12 +49,12 @@ export function Exercises({ data }: { data: Rhythm }) {
     <section className="card program-banner">
       <div className="lined-row"><span className="feature-icon"><BicepsFlexed size={25} /></span><div><h2>Конструктор программы</h2>
         <p className="muted">{data.program.selected.length} в программе · до {data.program.perWeek} тренировок в неделю · {data.program.recoveryHours} ч восстановления</p></div></div>
-      <button className="button secondary" onClick={() => { setBuilder(structuredClone(data.program)); setError('') }}><SlidersHorizontal size={18} />Параметры программы</button>
+      <button className="button secondary" disabled={!data.access.canWrite} onClick={() => { setBuilder(structuredClone(data.program)); setError('') }}><SlidersHorizontal size={18} />Параметры программы</button>
     </section>
     {!!data.schedule.warnings.length && <div className="notice"><ul>{data.schedule.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></div>}
     <div className="toolbar">
       <label className="search"><Search size={19} /><input aria-label="Поиск по каталогу" placeholder="Поиск по каталогу" value={query} onChange={event => setQuery(event.target.value)} /></label>
-      <button className="button secondary" onClick={() => { setCustom(newExercise()); setError('') }}><Plus size={18} />Своё упражнение</button>
+      <button className="button secondary" disabled={!data.access.canWrite} onClick={() => { setCustom(newExercise()); setError('') }}><Plus size={18} />Своё упражнение</button>
     </div>
     <div className="chips">
       {(['', ...MUSCLES.filter(name => name !== 'Трицепс')] as (Muscle | '')[]).map(name => <button className={'chip ' + (group === name ? 'active' : '')} key={name}
@@ -66,7 +66,7 @@ export function Exercises({ data }: { data: Rhythm }) {
       const selected = data.program.selected.includes(exercise.id)
       return <article className="card exercise-card" key={exercise.id}>
         <div className="section-head"><span className="feature-icon"><Dumbbell size={20} /></span>
-          <button className={'check-button ' + (selected ? 'checked' : '')} aria-label={exercise.name + ' в программе'} aria-pressed={selected} disabled={working} onClick={() => select(exercise)}>{selected && <Check size={18} />}</button></div>
+          <button className={'check-button ' + (selected ? 'checked' : '')} aria-label={exercise.name + ' в программе'} aria-pressed={selected} disabled={working || !data.access.canWrite} onClick={() => select(exercise)}>{selected && <Check size={18} />}</button></div>
         <h2>{exercise.name}</h2><p>{exercise.equipment.join(' · ')} <span>·</span> {exercise.difficulty}</p>
         <button className="text-link" onClick={() => { setDetail(exercise); setError('') }}>Техника и параметры <ChevronRight size={17} /></button>
       </article>
@@ -77,8 +77,8 @@ export function Exercises({ data }: { data: Rhythm }) {
         <div><dt>Оборудование</dt><dd>{detail.equipment.join(', ')}</dd></div><div><dt>Сложность</dt><dd>{detail.difficulty}</dd></div>
         <div><dt>Измерение</dt><dd>{metricLabel[detail.metric]}</dd></div></dl>
       <div className="subcard"><strong>Восстановление</strong><p className="muted">{detail.recovery}</p></div>
-      <h3>Плановая нагрузка</h3><EditTarget key={detail.id} exercise={detail} data={data} />
-      <button className="button secondary" disabled={working} onClick={() => select(detail)}>{data.program.selected.includes(detail.id) ? 'Убрать из программы' : 'Добавить в программу'}</button>
+      <h3>Плановая нагрузка</h3>{data.access.canWrite ? <EditTarget key={detail.id} exercise={detail} data={data} /> : <Summary target={prescription(detail, data.program)} exercise={detail} />}
+      <button className="button secondary" disabled={working || !data.access.canWrite} onClick={() => select(detail)}>{data.program.selected.includes(detail.id) ? 'Убрать из программы' : 'Добавить в программу'}</button>
     </div></Modal>}
     {builder && <Modal title="Параметры программы" onClose={() => setBuilder(undefined)}><form className="stack" onSubmit={async event => {
       event.preventDefault()

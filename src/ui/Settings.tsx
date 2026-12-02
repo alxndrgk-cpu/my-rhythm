@@ -8,9 +8,13 @@ import type { Rhythm } from '../data/useRhythm'
 import { historyCsv } from '../domain/training'
 import { normalizeNumericText, parseNumericText } from '../domain/numbers'
 import { Heading, Modal } from './common'
+import { LegalSettings, MyAccess, Registration, useLegal } from './Access'
+import { AdminCard } from './Admin'
 import { go } from './App'
 
 export function Settings({ data }: { data: Rhythm }) {
+  const [registering, setRegistering] = useState(false)
+  const documents = useLegal(data.online)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -75,7 +79,7 @@ export function Settings({ data }: { data: Rhythm }) {
     const client = supabase
     if (!client) return
     const submit = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
-    const register = submit?.value === 'signup'
+    const register = submit?.value === 'signup' && !data.access.configured
     await action(async () => {
       const home = new URL(import.meta.env.BASE_URL, location.origin).href
       const result = register ? await client.auth.signUp({ email, password, options: { emailRedirectTo: home } }) :
@@ -103,6 +107,8 @@ export function Settings({ data }: { data: Rhythm }) {
     <Heading title="Настройки"><p>Оборудование, уведомления и данные дневника.</p></Heading>
     {(status || error) && <div className={'notice' + (error ? ' error' : '')} role={error ? 'alert' : 'status'}>{error || status}</div>}
     <div className="settings-grid">
+      {data.access.configured && <MyAccess key={data.account?.id ?? 'guest'} data={data} />}
+      {data.access.configured && data.account && data.access.value?.owner && <AdminCard key={data.account.id} online={data.online} owner={data.account.id} />}
       <section className="card settings-card">
         <div className="section-head"><h2>Внешний вид</h2><Sun size={22} className="accent" /></div>
         <div className="chips">{([{ value: 'dark', label: 'Тёмная', icon: Moon }, { value: 'light', label: 'Светлая', icon: Sun },
@@ -115,14 +121,14 @@ export function Settings({ data }: { data: Rhythm }) {
         <div className="section-head"><h2>Оборудование</h2><Dumbbell size={22} className="accent" /></div>
         <div className="chips">{EQUIPMENT.filter(item => item !== 'Без оборудования').map(item => {
           const enabled = data.program.equipment.includes(item)
-          return <button className={'chip ' + (enabled ? 'active' : '')} key={item} aria-pressed={enabled} onClick={() => program({ ...data.program, equipment: enabled ?
+          return <button className={'chip ' + (enabled ? 'active' : '')} key={item} aria-pressed={enabled} disabled={!data.access.canWrite} onClick={() => program({ ...data.program, equipment: enabled ?
             data.program.equipment.filter(value => value !== item) : [...data.program.equipment, item] })}>{item}</button>
         })}</div>
         <h3>Доступные веса одной гантели</h3><p className="muted">Добавьте каждый вес, включая комбинации разборных гантелей.</p>
-        <div className="chips">{data.program.weights.map(kg => <button key={kg} className="chip" aria-label={'Удалить вес ' + numberFmt(kg) + ' кг'}
+        <div className="chips">{data.program.weights.map(kg => <button key={kg} className="chip" disabled={!data.access.canWrite} aria-label={'Удалить вес ' + numberFmt(kg) + ' кг'}
           onClick={() => program({ ...data.program, weights: data.program.weights.filter(item => item !== kg) })}>{numberFmt(kg)} кг <X size={15} /></button>)}</div>
-        <form onSubmit={addWeight} className="inline-form"><input aria-label="Новый вес гантели" value={weight} onChange={event => setWeight(normalizeNumericText(event.target.value))} inputMode="decimal" placeholder="Например, 7,5" />
-          <button className="button secondary">Добавить вес</button></form>
+        <form onSubmit={addWeight} className="inline-form"><input aria-label="Новый вес гантели" disabled={!data.access.canWrite} value={weight} onChange={event => setWeight(normalizeNumericText(event.target.value))} inputMode="decimal" placeholder="Например, 7,5" />
+          <button className="button secondary" disabled={!data.access.canWrite}>Добавить вес</button></form>
       </section>
       <section className="card settings-card">
         <div className="section-head"><h2>Напоминания</h2><Bell size={22} className="accent" /></div>
@@ -160,7 +166,7 @@ export function Settings({ data }: { data: Rhythm }) {
         {data.account ? <div className="stack">
           <div><strong>{data.account.email || 'Облачный профиль на устройстве'}</strong><p className="muted">{data.online ? data.syncStatus : 'Офлайн · изменения сохраняются на устройстве'}</p></div>
           <button className="button secondary" disabled={busy || !data.online} onClick={data.sync}>Синхронизировать</button>
-          <button className="button secondary" disabled={busy} onClick={() => action(async () => {
+          <button className="button secondary" disabled={busy || !data.access.canWrite} onClick={() => action(async () => {
             const local = await readLocal('guest')
             await data.importEntries(local.entries, local.archivedRuns)
             return 'Данные локального профиля объединены с аккаунтом.'
@@ -175,7 +181,8 @@ export function Settings({ data }: { data: Rhythm }) {
           <label className="field"><span>Почта</span><input type="email" required autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} /></label>
           <label className="field"><span>Пароль</span><input type="password" required minLength={8} autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
           <div className="inline-form"><button className="button primary" disabled={busy || !data.online} value="login">Войти</button>
-            <button className="button secondary" disabled={busy || !data.online} value="signup">Зарегистрироваться</button></div>
+            {data.access.configured ? <button type="button" className="button secondary" disabled={busy} onClick={() => setRegistering(true)}>Зарегистрироваться</button>
+              : <button className="button secondary" disabled={busy || !data.online} value="signup">Зарегистрироваться</button>}</div>
         </form> : <p className="muted">Данные сохраняются на этом устройстве. Для входа и синхронизации подключите проект Supabase по инструкции в README.</p>}
       </section>
       <section className="card settings-card">
@@ -183,7 +190,7 @@ export function Settings({ data }: { data: Rhythm }) {
         <p className="muted">{offlineReady ? 'Приложение готово к автономному запуску.' : import.meta.env.DEV ? 'Для автономного запуска откройте собранную версию.' : 'Автономная копия приложения пока не активна.'}</p>
         <div className="stack compact">
           <button className="button secondary" onClick={() => download(exportBackup(data.entries, data.archivedRuns), 'my-rhythm-' + todayAt() + '.json', 'application/json')}><Download size={18} />Выгрузить резервную копию JSON</button>
-          <button className="button secondary" onClick={() => file.current?.click()}><Upload size={18} />Восстановить из JSON</button>
+          <button className="button secondary" disabled={!data.access.canWrite} onClick={() => file.current?.click()}><Upload size={18} />Восстановить из JSON</button>
           <input hidden ref={file} type="file" accept=".json,application/json" onChange={event => { setBackup(event.target.files?.[0]); event.target.value = '' }} />
           <button className="button secondary" onClick={() => download(historyCsv(data.history), 'my-rhythm-history-' + todayAt() + '.csv', 'text/csv;charset=utf-8')}><Download size={18} />Экспорт истории CSV</button>
         </div>
@@ -191,7 +198,9 @@ export function Settings({ data }: { data: Rhythm }) {
       {!!data.drafts.length && <section className="card settings-card"><div className="section-head"><h2>Незавершённые тренировки</h2></div>
         {data.drafts.map(draft => <button className="button secondary" key={draft.id} onClick={() => go('calendar', draft.date)}>
           {draft.date.split('-').reverse().join('.')} · {draft.items.map(item => item.exercise.name).join(', ')}</button>)}</section>}
+      {data.access.configured && <LegalSettings key={data.account?.id ?? 'guest'} data={data} documents={documents} />}
     </div>
+    {registering && !data.account && <Registration online={data.online} documents={documents} onClose={() => setRegistering(false)} />}
     {backup && <Modal title="Импорт резервной копии" onClose={() => setBackup(undefined)}>
       <p className="muted">{backup.name}</p><p>Записи из файла будут объединены с этим профилем по версиям. Тренировки с разными идентификаторами сохранятся.</p>
       {error && <p className="notice error" role="alert">{error}</p>}

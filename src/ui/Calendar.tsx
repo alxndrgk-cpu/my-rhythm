@@ -115,14 +115,14 @@ export function Calendar({ data, date, launch, editWorkout }: { data: Rhythm; da
             </div>)}</details>)}
           <p className="muted">{[run.effort && EFFORT[run.effort], run.reserve === null ? '' : 'Запас: ' + run.reserve,
             run.pain && 'Отмечена боль', run.comment].filter(Boolean).join(' · ')}</p>
-          <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button>
+          {data.access.canWrite && <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button>}
         </div>)}
         {!logs.length && (draft ? draft.items.map(item => <WorkoutItemRow item={item} key={item.exercise.id} />) : plan?.items.length ? plan.items.map(target => <div className="lined-row" key={target.exerciseId}>
           <span className="feature-icon"><Dumbbell size={19} /></span><div><strong>{data.exercises.get(target.exerciseId)?.name}</strong>
             <Summary target={target} exercise={data.exercises.get(target.exerciseId)} /></div></div>) :
           <Empty>{selected < START ? 'Программа начинается 1 декабря 2026 года.' : 'На этот день нет тренировки.'}</Empty>)}
         {error && !editor && <p className="notice error" role="alert">{error}</p>}
-        <div className="stack compact calendar-actions">
+        {data.access.canWrite && <div className="stack compact calendar-actions">
           {draft ? !logs.length && <button className="button primary" onClick={() => launch(plan ?? blank)}><Play size={17} />Продолжить</button> :
             !logs.length && plan?.status === 'planned' && plan.items.length > 0 && selected <= data.today &&
               <button className="button primary" onClick={() => launch(plan)}><Play size={17} />Начать тренировку</button>}
@@ -134,11 +134,11 @@ export function Calendar({ data, date, launch, editWorkout }: { data: Rhythm; da
               <button className="button secondary" disabled={!move} onClick={movePlan}>Перенести</button></div>
           </>}
           {!logs.length && !draft && plan?.status === 'skipped' && <button className="button secondary" onClick={() => void data.save([{ kind: 'plan', id: selected, value: { ...plan, status: 'planned', note: undefined } }])}>Вернуть в план</button>}
-        </div>
+        </div>}
       </section>
     </div>
     {!!schedule.warnings.length && <div className="notice"><ul>{schedule.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></div>}
-    {editor && <Modal title={'Тренировка на ' + fmtDate(editor.date, { day: 'numeric', month: 'long' })} onClose={() => setEditor(undefined)}>
+    {editor && data.access.canWrite && <Modal title={'Тренировка на ' + fmtDate(editor.date, { day: 'numeric', month: 'long' })} onClose={() => setEditor(undefined)}>
       <form className="stack" onSubmit={storeEditor}>
         {editor.items.map((target, index) => {
           const exercise = data.exercises.get(target.exerciseId)

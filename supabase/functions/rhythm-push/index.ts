@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.120.0'
 import webPush from 'npm:web-push@3.6.7'
 import { unpack, type Entry } from '../_shared/rhythm/records.ts'
 import { dueReminders } from './reminders.ts'
+import { dueAccessNotices, type PushAccess } from '../_shared/rhythm/access-notices.ts'
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -57,14 +58,15 @@ async function records(userId: string) {
     last = rows[rows.length - 1].record_key
   }
 }
-async function processUser(userId: string, subs: Subscription[], now: Date) {
-  const reminders = dueReminders(await records(userId), now)
+async function processUser(userId: string, subs: Subscription[], now: Date, access: PushAccess) {
+  if (access.enabled && access.status !== 'active') return { sent: 0, failures: 0 }
+  const reminders = [...dueReminders(await records(userId), now), ...dueAccessNotices(access, now)]
   const outcomes = await Promise.allSettled(reminders.flatMap(({ kind, date, body }) => subs.map(async sub => {
     const claim = await admin.from('rhythm_notifications').insert({ user_id: userId, endpoint: sub.endpoint, target_day: date, kind })
     if (claim.error?.code === '23505' || claim.error?.code === '23503') return 'skipped'
     if (claim.error) throw claim.error
     let state: 'sent' | 'failed' = 'sent'
-    try { await send(sub, body, 'rhythm-' + kind + '-' + date, date) }
+    try { await send(sub, body, 'rhythm-' + kind + '-' + date, kind.startsWith('access-') ? undefined : date) }
     catch { state = 'failed' }
     const update = await admin.from('rhythm_notifications').update({ state })
       .eq('user_id', userId).eq('endpoint', sub.endpoint).eq('target_day', date).eq('kind', kind)
@@ -103,9 +105,19 @@ Deno.serve(async request => {
       }
       const now = new Date()
       const users = [...groups.entries()]
+      const permissions = new Map<string, PushAccess>()
+      for (let i = 0; i < users.length; i += 500) {
+        const response = await admin.rpc('rhythm_access_push', { p_users: users.slice(i, i + 500).map(([id]) => id) })
+        if (response.error) throw response.error
+        for (const row of response.data as (PushAccess & { user_id: string })[]) permissions.set(row.user_id, row)
+      }
       let sent = 0, failures = 0
       for (let i = 0; i < users.length; i += 8) {
-        const results = await Promise.allSettled(users.slice(i, i + 8).map(([id, rows]) => processUser(id, rows, now)))
+        const results = await Promise.allSettled(users.slice(i, i + 8).map(async ([id, rows]) => {
+          const access = permissions.get(id)
+          if (!access) throw new Error('Access state unavailable')
+          return processUser(id, rows, now, access)
+        }))
         for (const result of results) {
           if (result.status === 'fulfilled') {
             sent += result.value.sent

@@ -2,3 +2,6 @@ project_id = "my-rhythm"
 
 [functions.rhythm-push]
 verify_jwt = false
+
+[functions.rhythm-access]
+verify_jwt = false

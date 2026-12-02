@@ -106,7 +106,7 @@ export function Progress({ data, editWorkout }: { data: Rhythm; editWorkout: (ru
         {best.length && exercise ? <div className="record"><strong>{numberFmt(Math.max(...best))}</strong><small>{exercise.metric === 'weight' ? 'кг' : exercise.metric === 'time' ? 'сек.' : 'повт.'}</small>
           <p className="muted">{exercise.name}</p></div> : <p className="muted">Подтверждённых результатов пока нет.</p>}
         {recommendation && <div className="recommendation"><h3>Следующая нагрузка</h3><p>{recommendation.text}</p>
-          {recommendation.next && exercise && data.exercises.has(exercise.id) && <button className="button secondary" disabled={applied === exercise.id} onClick={async () => {
+          {recommendation.next && exercise && data.exercises.has(exercise.id) && <button className="button secondary" disabled={applied === exercise.id || !data.access.canWrite} onClick={async () => {
             const next = { ...prescription(exercise, data.program), ...recommendation.next }
             if (await data.save([{ kind: 'program', id: 'main', value: { ...data.program, targets: { ...data.program.targets, [exercise.id]: next } } }])) setApplied(exercise.id)
           }}>{applied === exercise.id ? 'Нагрузка обновлена' : 'Подтвердить и применить'}</button>}</div>}
@@ -119,7 +119,7 @@ export function Progress({ data, editWorkout }: { data: Rhythm; editWorkout: (ru
               <small>{run.items.map(item => item.exercise.name).join(' · ') || 'Тренировка'}</small></span><ChevronRight size={18} /></button>
           <StatusPill status={run.status} />
           <WorkoutTiming run={run} />
-          <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button>
+          {data.access.canWrite && <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button>}
         </div>) : <Empty>За выбранный период тренировок нет.</Empty>}
       </section>
       <section className="card muscle-card">

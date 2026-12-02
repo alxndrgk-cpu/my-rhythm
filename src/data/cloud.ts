@@ -10,7 +10,7 @@ export const supabase = url && publicKey ? createClient(url, publicKey) : null
 export const pushConfigured = Boolean(supabase && vapid)
 type Row = { record_key: string; kind: Entry['kind']; version: number; writer: string; payload: unknown }
 
-type SyncOptions = { signal?: AbortSignal; onConnected?: () => void }
+type SyncOptions = { signal?: AbortSignal; onConnected?: () => void; readOnly?: boolean }
 async function readRecords(client: SupabaseClient, userId: string, { signal, onConnected }: SyncOptions) {
   const server: Entry[] = []
   let last = ''
@@ -33,7 +33,7 @@ export async function reconcile(userId: string, local: Entry[], client = supabas
   if (!client) return []
   const server = await readRecords(client, userId, options)
   const cloud = new Map(server.map(entry => [entry.key, entry]))
-  const push = local.filter(entry => isNewer(entry, cloud.get(entry.key)))
+  const push = local.filter(entry => (!options.readOnly || entry.kind === 'preferences') && isNewer(entry, cloud.get(entry.key)))
   for (let i = 0; i < push.length; i += 100) {
     const request = client.rpc('merge_rhythm_records', { expected_user: userId, changes: push.slice(i, i + 100) })
     const { error } = await (options.signal ? request.abortSignal(options.signal) : request)

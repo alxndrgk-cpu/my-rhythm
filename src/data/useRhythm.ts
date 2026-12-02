@@ -6,6 +6,7 @@ import { unpack, type Entry, type Mutation } from '../../supabase/functions/_sha
 import { reconcile, supabase } from './cloud'
 import { editLocalRun, mergeLocal, mergeRemote, mutate, readLocal, rememberForecast, type RunEntry, type RunStamp } from './local'
 import { STARTUP_WAIT_MS, SYNC_WAIT_MS, startupView, withRequestDeadline, type StartupPhase } from './startup'
+import { useAccountAccess } from './access'
 
 const GUEST = 'guest'
 const offlineAccountKey = 'my-rhythm-offline-account'
@@ -47,6 +48,10 @@ export function useRhythm() {
   const refreshAuth = useRef<() => void>(undefined)
   const syncing = useRef(new Map<string, { pending: boolean }>())
   const id = account?.id ?? GUEST
+  const access = useAccountAccess(account?.id, online)
+  const accessRef = useRef(access)
+  accessRef.current = access
+  const accessChecked = !access.configured || !!access.value
   const active = useRef(id)
   active.current = id
   const snapshot = loaded?.id === id ? loaded : undefined
@@ -150,6 +155,7 @@ export function useRhythm() {
   const sync = useCallback(async (): Promise<void> => {
     if (id === GUEST || active.current !== id || !navigator.onLine) return
     if (authUnavailable) { refreshAuth.current?.(); return }
+    if (accessRef.current.configured && !accessRef.current.value) { void accessRef.current.update(); return }
     const inFlight = syncing.current.get(id)
     if (inFlight) { inFlight.pending = true; return }
     const state = { pending: false }
@@ -161,7 +167,7 @@ export function useRhythm() {
         setSyncStatus('Синхронизация…')
         const current = await readLocal(id)
         const remote = await withRequestDeadline(SYNC_WAIT_MS, signal => reconcile(id, current.entries, supabase, {
-          signal, onConnected: () => { if (active.current === id && !signal.aborted) setCloudState({ id, phase: 'sync' }) },
+          signal, readOnly: !accessRef.current.writeNow(), onConnected: () => { if (active.current === id && !signal.aborted) setCloudState({ id, phase: 'sync' }) },
         }))
         if (active.current === id) setCloudState({ id, phase: 'training' })
         const result = await mergeRemote(id, remote)
@@ -189,11 +195,11 @@ export function useRhythm() {
   }, [id, authUnavailable, apply])
 
   useEffect(() => {
-    if (!account || !online || authUnavailable) return
+    if (!account || !online || authUnavailable || !accessChecked) return
     void sync()
     const poll = window.setInterval(sync, 30_000)
     return () => clearInterval(poll)
-  }, [sync, account?.id, online, authUnavailable, launchAttempt])
+  }, [sync, account?.id, online, authUnavailable, launchAttempt, accessChecked, access.canWrite])
 
   useEffect(() => {
     if (!account || !online || !revision || authUnavailable) return
@@ -210,9 +216,18 @@ export function useRhythm() {
       return true
     } catch (error) { notify(message(error)); return false }
   }
-  const save = (changes: Mutation[]) => commit(() => mutate(id, changes))
-  const editRun = (original: History, items: WorkoutItem[], expected?: RunStamp) => commit(() => editLocalRun(id, original, items, expected))
+  const restricted = 'Для изменения тренировок нужен действующий доступ. Проверьте раздел «Мой доступ».'
+  const assertWrite = () => { if (!accessRef.current.writeNow()) throw Error(restricted) }
+  const save = (changes: Mutation[]) => commit(() => {
+    if (changes.some(change => change.kind !== 'preferences')) assertWrite()
+    return mutate(id, changes)
+  })
+  const editRun = (original: History, items: WorkoutItem[], expected?: RunStamp) => commit(() => {
+    assertWrite()
+    return editLocalRun(id, original, items, expected)
+  })
   const importEntries = async (list: Entry[], archives?: RunEntry[]) => {
+    assertWrite()
     const result = await mergeLocal(id, list, archives)
     apply(result)
     broadcast(id)
@@ -242,15 +257,15 @@ export function useRhythm() {
     (expired && cloud !== 'current' && !!account) ? 'Нет соединения с сервером' : undefined
 
   useEffect(() => {
-    if (!ready || !startup.complete) return
+    if (!ready || !startup.complete || !accessRef.current.writeNow()) return
     rememberForecast(id, today, JSON.parse(fingerprint)).then(result => {
       if (result.entries.length !== entries?.length) {
         apply(result)
         setRevision(current => current + 1)
       }
     }).catch(error => notify(message(error)))
-  }, [ready, startup.complete, today, id, fingerprint, apply, notify])
+  }, [ready, startup.complete, today, id, fingerprint, apply, notify, access.canWrite])
   return { ...data, exercises, entries: entries ?? [], archivedRuns: snapshot?.archivedRuns ?? [], schedule, ready, today, account, online, syncStatus,
-    startup, retryStartup, connectionNotice, issue, notify, save, editRun, importEntries, sync }
+    startup, retryStartup, connectionNotice, issue, notify, save, editRun, importEntries, sync, access }
 }
 export type Rhythm = ReturnType<typeof useRhythm>

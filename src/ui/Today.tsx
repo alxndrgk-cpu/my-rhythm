@@ -42,7 +42,7 @@ export function Today({ data, launch, resume, editWorkout }: Props) {
               status === 'recovery' ? 'Дайте мышцам время восстановиться перед следующей нагрузкой.' : status === 'skipped' ? 'Откройте календарь, чтобы изменить расписание.' :
               logs.length ? 'Фактические результаты доступны в журнале.' : items.some(item => item.exerciseId === 'pushup-choice') ?
                 'Выберите разновидность отжиманий перед началом.' : items.map(item => exercises.get(item.exerciseId)?.group).filter(Boolean).join(' · ')}</p>
-            {draft || (planned && plan) ? <button className="button primary hero-button" onClick={() => draft ? resume(draft.id) : launch(plan!)}><Play size={18} fill="currentColor" />{draft ? 'Продолжить тренировку' : 'Начать тренировку'}</button>
+            {data.access.canWrite && (draft || (planned && plan)) ? <button className="button primary hero-button" onClick={() => draft ? resume(draft.id) : launch(plan!)}><Play size={18} fill="currentColor" />{draft ? 'Продолжить тренировку' : 'Начать тренировку'}</button>
               : <button className="button hero-secondary" onClick={() => go('calendar', today)}>Открыть календарь <ChevronRight size={18} /></button>}
           </div>
         </article>
@@ -53,7 +53,7 @@ export function Today({ data, launch, resume, editWorkout }: Props) {
             <div><strong>{exercises.get(item.exerciseId)?.name ?? 'Упражнение'}</strong><Summary target={item} exercise={exercises.get(item.exerciseId)} /></div>
           </div>) : <div className="lined-row"><span className="feature-icon"><MoonStar size={21} /></span><div><strong>Пауза в программе</strong><p className="muted">Существенная нагрузка сегодня не запланирована.</p></div></div>}
           {logs.map(run => <div className="day-log" key={run.id}><WorkoutTiming run={run} />
-            <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button></div>)}
+            {data.access.canWrite && <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button>}</div>)}
         </section>
       </section>
       <aside className="dashboard-side">

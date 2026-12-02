@@ -69,6 +69,7 @@ export function App() {
     } finally { opening.current = false }
   }
   async function launch(plan: Plan) {
+    if (!data.access.writeNow()) { go('settings'); return }
     const existing = data.drafts.find(item => item.date === plan.date)
     if (existing) { setActive(existing.id); return }
     const startedAt = Date.now()
@@ -76,6 +77,7 @@ export function App() {
     if (plan.items.length) await open(startSession(plan, data.exercises, startedAt))
   }
   function editWorkout(run: History) {
+    if (!data.access.writeNow()) { go('settings'); return }
     const existing = run.unconfirmed && data.drafts.find(item => item.date === initialHistory.date)
     if (existing) { setActive(existing.id); setConfirmation(true); return }
     const stamp = data.entries.find(item => item.key === entryKey('run', run.id))
@@ -85,7 +87,7 @@ export function App() {
     setActive(undefined)
     setConfirmation(false)
   }
-  const activeDraft = draft && <Workout key={draft.id} data={data} draft={draft} confirmInitial={confirmation || draft.date === initialHistory.date} onClose={finish} />
+  const activeDraft = draft && data.access.canWrite && <Workout key={draft.id} data={data} draft={draft} confirmInitial={confirmation || draft.date === initialHistory.date} onClose={finish} />
   return <div className="app-shell" inert={!data.startup.complete}>
     <aside className="sidebar">
       <a href="#today" className="brand" aria-label="Мой ритм — сегодня"><img src={import.meta.env.BASE_URL + 'icons/icon-192.png'} alt="" /><span>Мой<span> ритм</span><small>ДНЕВНИК ТРЕНИРОВОК</small></span></a>
@@ -102,6 +104,9 @@ export function App() {
           <span>{data.connectionNotice ?? (data.account ? 'Облако' : 'На устройстве')}</span></a>
       </div>
       {data.issue && <div className="notice error" role="alert"><span>{data.issue}</span><button className="icon-button" onClick={() => data.notify('')} aria-label="Закрыть сообщение"><X size={18} /></button></div>}
+      {data.ready && data.access.configured && !data.access.canWrite && route.key !== 'settings' && <p className="notice">
+        {data.access.status === 'expired' ? 'Срок доступа закончился. ' : data.access.status === 'blocked' ? 'Доступ ограничен. ' : 'Дневник открыт для просмотра. '}
+        <a className="text-link" href="#settings">Мой доступ</a></p>}
       {!data.ready ? <div className="card empty" role="status">Открываем дневник…</div> :
         route.key === 'today' ? <Today data={data} launch={launch} resume={id => setActive(id)} editWorkout={editWorkout} /> :
         route.key === 'calendar' ? <Calendar key={route.date ?? 'month'} data={data} date={route.date} launch={launch} editWorkout={editWorkout} /> :
@@ -110,9 +115,9 @@ export function App() {
           <Progress data={data} editWorkout={editWorkout} /></Suspense> : <Settings data={data} />}
     </main>
     {activeDraft}
-    {correction && correction.accountId === data.account?.id && <HistoryEditor key={correction.run.id} data={data} run={correction.run}
+    {correction && data.access.canWrite && correction.accountId === data.account?.id && <HistoryEditor key={correction.run.id} data={data} run={correction.run}
       onClose={() => setCorrection(undefined)} onSave={items => data.editRun(correction.run, items, correction.stamp)} />}
-    {choose && <Modal title="Какие отжимания выполнить?" onClose={() => setChoose(undefined)}>
+    {choose && data.access.canWrite && <Modal title="Какие отжимания выполнить?" onClose={() => setChoose(undefined)}>
       <p className="muted">Выбор добавится в программу. При выборе нескольких разновидностей они будут чередоваться.</p>
       <div className="stack compact">{catalog.filter(item => item.family === 'pushup' && item.equipment.every(gear => gear === 'Без оборудования' || data.program.equipment.includes(gear))).map(item =>
         <button key={item.id} className="button secondary full" onClick={async () => {
