@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Dumbbell, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Dumbbell, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import { equipLabel } from '../../supabase/functions/_shared/rhythm/catalog.ts'
-import { addDays, daysBetween, fmtDate, monthStart, shiftMonth, weekday, workoutDayStatus, numberFmt, EFFORT, START, STATUS, type Exercise, type Plan, type Prescription } from '../../supabase/functions/_shared/rhythm/model.ts'
+import { addDays, daysBetween, fmtDate, monthStart, shiftMonth, weekday, workoutDayStatus, numberFmt, EFFORT, START, STATUS, type Exercise, type History, type Plan, type Prescription } from '../../supabase/functions/_shared/rhythm/model.ts'
 import { buildSchedule, prescription } from '../../supabase/functions/_shared/rhythm/planner.ts'
 import type { Rhythm } from '../data/useRhythm'
-import { Empty, Heading, Modal, Num, StatusPill, Summary, WorkoutItemRow } from './common'
+import { Empty, Heading, Modal, Num, StatusPill, Summary, WorkoutItemRow, WorkoutTiming } from './common'
 
 export function TargetFields({ target, exercise, weights, onChange }: { target: Prescription; exercise: Exercise; weights: number[]; onChange: (next: Prescription) => void }) {
   return <div className="form-grid">
@@ -19,7 +19,7 @@ export function TargetFields({ target, exercise, weights, onChange }: { target: 
     <Num label="Отдых, сек." value={target.rest} max={3600} onChange={rest => onChange({ ...target, rest })} />
   </div>
 }
-export function Calendar({ data, date, launch, verifyInitial }: { data: Rhythm; date?: string; launch: (plan: Plan) => void; verifyInitial: () => void }) {
+export function Calendar({ data, date, launch, editWorkout }: { data: Rhythm; date?: string; launch: (plan: Plan) => void; editWorkout: (run: History) => void }) {
   const [month, setMonth] = useState(monthStart(date ?? data.today))
   const [selected, setSelected] = useState(date ?? data.today)
   const [editor, setEditor] = useState<Plan>()
@@ -103,6 +103,8 @@ export function Calendar({ data, date, launch, verifyInitial }: { data: Rhythm; 
         <StatusPill status={status} />
         {plan?.note && <p className="muted">{plan.note}</p>}
         {logs.map(run => <div className="day-log" key={run.id}>
+          {logs.length > 1 && <StatusPill status={run.status} />}
+          <WorkoutTiming run={run} />
           {run.unconfirmed && <p className="notice">Выполнение отмечено в исходном плане. Фактические подходы пока не подтверждены.</p>}
           {run.items.map(item => <details className="detail-row" key={item.exercise.id}><summary>{item.exercise.name}</summary>
             {item.sets.map((set, index) => <div className="history-line" key={set.id}>
@@ -113,7 +115,7 @@ export function Calendar({ data, date, launch, verifyInitial }: { data: Rhythm; 
             </div>)}</details>)}
           <p className="muted">{[run.effort && EFFORT[run.effort], run.reserve === null ? '' : 'Запас: ' + run.reserve,
             run.pain && 'Отмечена боль', run.comment].filter(Boolean).join(' · ')}</p>
-          {run.unconfirmed && <button className="button secondary" onClick={verifyInitial}><Check size={17} />Ввести фактические данные</button>}
+          <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button>
         </div>)}
         {!logs.length && (draft ? draft.items.map(item => <WorkoutItemRow item={item} key={item.exercise.id} />) : plan?.items.length ? plan.items.map(target => <div className="lined-row" key={target.exerciseId}>
           <span className="feature-icon"><Dumbbell size={19} /></span><div><strong>{data.exercises.get(target.exerciseId)?.name}</strong>

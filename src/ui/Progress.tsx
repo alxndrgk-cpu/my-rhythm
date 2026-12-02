@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react'
-import { BarChart3, CalendarDays, ChevronRight, Dumbbell, Gauge, Target, Trophy } from 'lucide-react'
+import { BarChart3, CalendarDays, ChevronRight, Dumbbell, Gauge, Pencil, Target, Trophy } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { addDays, fmtDate, monthStart, MUSCLES, numberFmt, shiftMonth, weekday, type History } from '../../supabase/functions/_shared/rhythm/model.ts'
 import { prescription } from '../../supabase/functions/_shared/rhythm/planner.ts'
 import type { Rhythm } from '../data/useRhythm'
 import { recommend, volume } from '../domain/training'
 import { go } from './App'
-import { Empty, Heading, StatusPill } from './common'
+import { Empty, Heading, StatusPill, WorkoutTiming } from './common'
 
 type Period = 'week' | 'month' | 'year'
 const ranges = { week: 'Неделя', month: 'Месяц', year: 'Год' }
@@ -35,7 +35,7 @@ function workoutStats(runs: History[]) {
   }
   return { sessions: runs.length, totalVolume, reps, seconds, groups }
 }
-export function Progress({ data, verifyInitial }: { data: Rhythm; verifyInitial: () => void }) {
+export function Progress({ data, editWorkout }: { data: Rhythm; editWorkout: (run: History) => void }) {
   const [period, setPeriod] = useState<Period>('month')
   const [choice, setChoice] = useState<string>()
   const [line, setLine] = useState<'weight' | 'reps'>('weight')
@@ -118,7 +118,8 @@ export function Progress({ data, verifyInitial }: { data: Rhythm; verifyInitial:
             <span><strong>{fmtDate(run.date, { day: 'numeric', month: 'long' })}</strong>
               <small>{run.items.map(item => item.exercise.name).join(' · ') || 'Тренировка'}</small></span><ChevronRight size={18} /></button>
           <StatusPill status={run.status} />
-          {run.unconfirmed && <button className="text-link" onClick={verifyInitial}>Подтвердить фактические подходы</button>}
+          <WorkoutTiming run={run} />
+          <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button>
         </div>) : <Empty>За выбранный период тренировок нет.</Empty>}
       </section>
       <section className="card muscle-card">

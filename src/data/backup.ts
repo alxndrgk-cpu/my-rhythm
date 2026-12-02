@@ -18,12 +18,12 @@ const exercise = z.object({ id, name: z.string().trim().min(1).max(150), group: 
   secondary: z.array(muscle).max(7), equipment: z.array(gear).min(1).max(4), difficulty: z.enum(['Начальный', 'Средний', 'Высокий']),
   metric, multiplier: z.number().int().min(1).max(2), family: id, technique: str, recovery: str, custom: z.boolean().optional() })
 const set = z.object({ id, planned: targets, actual: targets.omit({rest:true}), restActual: int(3600).nullable(),
-  done: z.boolean(), effort, quality: z.boolean(), comment: str })
+  done: z.boolean(), reported: z.boolean().optional(), effort, quality: z.boolean(), comment: str })
 const epoch = int(8_640_000_000_000_000)
 const session = z.object({ id, date, startedAt: epoch, endedAt: epoch.optional(), pausedAt: epoch.optional(),
   pausedMs: z.number().int().min(-8_640_000_000_000_000).max(8_640_000_000_000_000).transform(value => Math.max(0, value)),
   restUntil: epoch.optional(), restRemaining: epoch.optional(), restStartedAt: epoch.optional(), restDuration: epoch.optional(), restSetId: id.optional(),
-  items: z.array(z.object({ exercise, sets: z.array(set).max(40) })).max(100), effort, reserve: int(99).nullable(), pain: z.boolean(), comment: str })
+  items: z.array(z.object({ exercise, sets: z.array(set).max(40), plannedSets: int(40).optional() })).max(100), effort, reserve: int(99).nullable(), pain: z.boolean(), comment: str })
 const reminder = z.object({ enabled: z.boolean(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) })
 const valueSchemas = {
   program: z.object({ selected: z.array(id).max(300), days: z.array(int(6)).max(7), perWeek: z.number().int().min(1).max(7),
@@ -33,7 +33,8 @@ const valueSchemas = {
   exercise,
   plan: z.object({ date, status: z.enum(['planned','skipped','recovery']), items: z.array(presc).max(100), note: str.optional() }),
   draft: session,
-  run: session.extend({ endedAt: epoch, status: z.enum(['complete','partial']), unconfirmed: z.boolean().optional() }),
+  run: session.extend({ startedAt: epoch.default(0), endedAt: epoch.default(0), status: z.enum(['complete','partial']),
+    unconfirmed: z.boolean().optional(), editRevision: z.number().int().min(1).max(999_999_999).optional() }),
 }
 const keys = Object.keys(valueSchemas) as [Kind, ...Kind[]]
 const envelope = z.object({ key: z.string().max(125), version: epoch.max(Number.MAX_SAFE_INTEGER - 100_000), writer: z.uuid(), kind: z.enum(keys), value: z.unknown() })

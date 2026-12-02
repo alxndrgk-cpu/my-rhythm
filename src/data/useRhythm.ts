@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { exerciseMap } from '../../supabase/functions/_shared/rhythm/catalog.ts'
-import { addDays, todayAt } from '../../supabase/functions/_shared/rhythm/model.ts'
+import { addDays, todayAt, type History, type WorkoutItem } from '../../supabase/functions/_shared/rhythm/model.ts'
 import { buildSchedule } from '../../supabase/functions/_shared/rhythm/planner.ts'
 import { unpack, type Entry, type Mutation } from '../../supabase/functions/_shared/rhythm/records.ts'
 import { reconcile, supabase } from './cloud'
-import { mergeLocal, mergeRemote, mutate, readLocal, rememberForecast, type RunEntry } from './local'
+import { editLocalRun, mergeLocal, mergeRemote, mutate, readLocal, rememberForecast, type RunEntry, type RunStamp } from './local'
 
 const GUEST = 'guest'
 const offlineAccountKey = 'my-rhythm-offline-account'
@@ -123,15 +123,17 @@ export function useRhythm() {
     return () => { clearTimeout(timer); clearInterval(poll) }
   }, [sync, account?.id, online, revision])
 
-  const save = async (changes: Mutation[]) => {
+  const commit = async (write: () => Promise<Snapshot>) => {
     try {
-      const next = await mutate(id, changes)
+      const next = await write()
       apply(next)
       broadcast(id)
       setRevision(value => value + 1)
       return true
     } catch (error) { notify(message(error)); return false }
   }
+  const save = (changes: Mutation[]) => commit(() => mutate(id, changes))
+  const editRun = (original: History, items: WorkoutItem[], expected?: RunStamp) => commit(() => editLocalRun(id, original, items, expected))
   const importEntries = async (list: Entry[], archives?: RunEntry[]) => {
     const result = await mergeLocal(id, list, archives)
     apply(result)
@@ -152,6 +154,6 @@ export function useRhythm() {
       }
     }).catch(error => notify(message(error)))
   }, [ready, today, id, fingerprint, apply, notify])
-  return { ...data, exercises, entries: entries ?? [], archivedRuns: snapshot?.archivedRuns ?? [], schedule, ready, today, account, online, syncStatus, issue, notify, save, importEntries, sync }
+  return { ...data, exercises, entries: entries ?? [], archivedRuns: snapshot?.archivedRuns ?? [], schedule, ready, today, account, online, syncStatus, issue, notify, save, editRun, importEntries, sync }
 }
 export type Rhythm = ReturnType<typeof useRhythm>

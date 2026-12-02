@@ -1,5 +1,6 @@
-import { entryKey, mergeEntries, type Entry, type Mutation } from '../../supabase/functions/_shared/rhythm/records.ts'
-import { newId, type Plan } from '../../supabase/functions/_shared/rhythm/model.ts'
+import { entryKey, initialHistory, isNewer, mergeEntries, type Entry, type Mutation } from '../../supabase/functions/_shared/rhythm/records.ts'
+import { newId, type History, type Plan, type WorkoutItem } from '../../supabase/functions/_shared/rhythm/model.ts'
+import { reviseHistory } from '../domain/training'
 
 export type RunEntry = Extract<Entry, { kind: 'run' }>
 interface Snapshot { id: string; entries: Entry[]; writer: string; forecast: Plan[]; archivedRuns?: RunEntry[] }
@@ -25,11 +26,31 @@ export async function profile(id: string, update?: (old: Snapshot) => Snapshot):
     let result: Snapshot
     read.onsuccess = () => {
       const existing = (read.result ?? { id, entries: [], writer: newId(), forecast: [] }) as Snapshot
-      result = update ? update(existing) : existing
-      if (update) store.put(result)
+      try {
+        result = update ? update(existing) : existing
+        if (update) store.put(result)
+      } catch (error) {
+        reject(error)
+        tx.abort()
+      }
     }
     tx.oncomplete = () => resolve(result)
     tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Не удалось сохранить изменения в IndexedDB.'))
+  })
+}
+export type RunStamp = Pick<RunEntry, 'version' | 'writer'>
+export function editLocalRun(id: string, original: History, items: WorkoutItem[], expected?: RunStamp) {
+  return profile(id, old => {
+    const key = entryKey('run', original.id)
+    const saved = old.entries.find((entry): entry is RunEntry => entry.kind === 'run' && entry.key === key)
+    const current = saved?.value ?? (!expected && original.id === initialHistory.id ? initialHistory : undefined)
+    if (!current || saved?.version !== expected?.version || saved?.writer !== expected?.writer ||
+      (current.unconfirmed && old.entries.some(entry => entry.kind === 'run' && entry.value?.date === current.date))) {
+      throw new Error('Эта тренировка уже изменилась. Закройте редактор и откройте её заново.')
+    }
+    const entry: RunEntry = { key, kind: 'run', version: Math.max(Date.now(), ...old.entries.map(item => item.version)) + 1,
+      writer: old.writer, value: reviseHistory(current, items) }
+    return { ...old, entries: mergeEntries(old.entries, [entry]) }
   })
 }
 export const readLocal = (id: string) => profile(id)
@@ -55,7 +76,7 @@ export function mergeRemote(id: string, incoming: Entry[]) {
     const displaced: RunEntry[] = []
     const keep = old.entries.filter(entry => {
       const winner = runs.get(entry.key)
-      if (entry.kind !== 'run' || !winner || runIdentity(entry) === runIdentity(winner)) return true
+      if (entry.kind !== 'run' || !winner || runIdentity(entry) === runIdentity(winner) || isNewer(entry, winner)) return true
       displaced.push(entry)
       return false
     })

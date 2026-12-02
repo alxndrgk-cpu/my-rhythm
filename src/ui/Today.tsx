@@ -1,11 +1,11 @@
-import { ArrowDownRight, ArrowUpRight, CalendarDays, ChevronRight, Dumbbell, Flame, MoonStar, Play, Target, Timer } from 'lucide-react'
-import { addDays, fmtDate, monthStart, shiftMonth, STATUS, weekday, workoutDayStatus, type Plan } from '../../supabase/functions/_shared/rhythm/model.ts'
+import { ArrowDownRight, ArrowUpRight, CalendarDays, ChevronRight, Dumbbell, Flame, MoonStar, Pencil, Play, Target, Timer } from 'lucide-react'
+import { addDays, fmtDate, monthStart, shiftMonth, STATUS, weekday, workoutDayStatus, type History, type Plan } from '../../supabase/functions/_shared/rhythm/model.ts'
 import type { Rhythm } from '../data/useRhythm'
 import { go } from './App'
-import { StatusPill, Summary, WorkoutItemRow } from './common'
+import { StatusPill, Summary, WorkoutItemRow, WorkoutTiming } from './common'
 
-interface Props { data: Rhythm; launch: (plan: Plan) => void; resume: (id: string) => void }
-export function Today({ data, launch, resume }: Props) {
+interface Props { data: Rhythm; launch: (plan: Plan) => void; resume: (id: string) => void; editWorkout: (run: History) => void }
+export function Today({ data, launch, resume, editWorkout }: Props) {
   const { today, history, schedule, exercises, drafts } = data
   const plan = schedule.plans.get(today)
   const logs = history.filter(item => item.date === today)
@@ -52,6 +52,8 @@ export function Today({ data, launch, resume }: Props) {
             <span className="feature-icon"><Dumbbell size={21} /></span>
             <div><strong>{exercises.get(item.exerciseId)?.name ?? 'Упражнение'}</strong><Summary target={item} exercise={exercises.get(item.exerciseId)} /></div>
           </div>) : <div className="lined-row"><span className="feature-icon"><MoonStar size={21} /></span><div><strong>Пауза в программе</strong><p className="muted">Существенная нагрузка сегодня не запланирована.</p></div></div>}
+          {logs.map(run => <div className="day-log" key={run.id}><WorkoutTiming run={run} />
+            <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button></div>)}
         </section>
       </section>
       <aside className="dashboard-side">

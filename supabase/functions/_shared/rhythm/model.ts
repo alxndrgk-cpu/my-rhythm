@@ -1,6 +1,7 @@
 export const ZONE = 'Asia/Irkutsk'
 export const START = '2026-12-01'
 export const DAY = 86_400_000
+export const DEFAULT_REPS = 12
 export const MUSCLES = ['Бицепс', 'Грудь', 'Трицепс', 'Ноги', 'Спина', 'Плечи', 'Корпус'] as const
 export const EQUIPMENT = ['Без оборудования', 'Гантели', 'Турник', 'Опора'] as const
 export type Muscle = typeof MUSCLES[number]
@@ -27,16 +28,16 @@ export interface Preferences { theme: 'dark' | 'light' | 'system'; morning: Remi
 export interface Plan { date: string; status: 'planned' | 'skipped' | 'recovery'; items: Prescription[]; note?: string }
 export interface WorkoutSet {
   id: string; planned: Targets; actual: Omit<Targets, 'rest'>; restActual: number | null
-  done: boolean; effort: Effort | ''; quality: boolean; comment: string
+  done: boolean; reported?: boolean; effort: Effort | ''; quality: boolean; comment: string
 }
-export interface WorkoutItem { exercise: Exercise; sets: WorkoutSet[] }
+export interface WorkoutItem { exercise: Exercise; sets: WorkoutSet[]; plannedSets?: number }
 export interface Session {
   id: string; date: string; startedAt: number; endedAt?: number; pausedAt?: number; pausedMs: number
   restUntil?: number; restRemaining?: number; restStartedAt?: number; restDuration?: number; restSetId?: string
   items: WorkoutItem[]; effort: Effort | ''; reserve: number | null; pain: boolean; comment: string
 }
 export interface History extends Session {
-  status: 'complete' | 'partial'; endedAt: number; unconfirmed?: boolean
+  status: 'complete' | 'partial'; endedAt: number; unconfirmed?: boolean; editRevision?: number
 }
 export function workoutDayStatus(runs: Pick<History, 'status'>[], plan?: Pick<Plan, 'status'>, hasDraft = false): Status {
   if (runs.some(run => run.status === 'complete')) return 'complete'

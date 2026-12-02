@@ -1,6 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { X, Dumbbell, Layers3, Repeat2, Timer } from 'lucide-react'
-import { numberFmt, STATUS, type Exercise, type Prescription, type Status, type WorkoutItem } from '../../supabase/functions/_shared/rhythm/model.ts'
+import { numberFmt, STATUS, type Exercise, type History, type Prescription, type Status, type WorkoutItem } from '../../supabase/functions/_shared/rhythm/model.ts'
+import { normalizeNumericText, parseNumericText } from '../domain/numbers'
+import { workoutTiming } from '../domain/training'
 
 export function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return <header className="page-heading"><h1>{title}</h1>{children}</header>
@@ -26,11 +28,45 @@ export function Modal({ title, children, onClose }: { title: string; children: R
     </div>
   </dialog>
 }
-export function Num({ label, value, onChange, max, min = 0, step = 1, disabled = false }: {
-  label: string; value: number; onChange: (n: number) => void; max: number; min?: number; step?: number; disabled?: boolean
-}) {
-  return <label className="field"><span>{label}</span><input type="number" inputMode={step === 1 ? 'numeric' : 'decimal'} min={min} max={max} step={step} disabled={disabled}
-    value={value} onChange={event => { const next = event.target.valueAsNumber; if (Number.isFinite(next)) onChange(Math.min(max, Math.max(min, step === 1 ? Math.trunc(next) : next))); else if (event.target.value === '') onChange(min) }} /></label>
+type NumProps = { label: string; max: number; min?: number; step?: number; disabled?: boolean; placeholder?: string } &
+  ({ optional?: false; value: number; onChange: (n: number) => void } | { optional: true; value: number | null; onChange: (n: number | null) => void })
+
+export function Num(props: NumProps) {
+  const { label, value, max, min = 0, step = 1, disabled, placeholder, onChange } = props
+  const [editing, setEditing] = useState<string>()
+  const [hint, setHint] = useState('')
+  const hintId = useId()
+  const bounds = `Введите ${step === 1 ? 'целое число' : 'число'} от ${min} до ${max}.`
+  return <label className="field"><span>{label}</span><input type="text" inputMode={step === 1 ? 'numeric' : 'decimal'}
+    aria-label={label} aria-describedby={hint ? hintId : undefined} autoComplete="off" disabled={disabled}
+    placeholder={placeholder} value={editing ?? value ?? ''} onChange={event => {
+      const text = normalizeNumericText(event.target.value)
+      const number = parseNumericText(text, min, max, step)
+      setEditing(text)
+      setHint('')
+      event.currentTarget.setCustomValidity(number !== undefined || (text === '' && props.optional) ? '' : bounds)
+      if (!text && props.optional) props.onChange(null)
+      else if (number !== undefined) onChange(number)
+    }} onBlur={event => {
+      if (editing !== undefined && !(editing === '' && props.optional) && parseNumericText(editing, min, max, step) === undefined) {
+        setHint(`${bounds} Сохранено последнее допустимое значение.`)
+      }
+      event.currentTarget.setCustomValidity('')
+      setEditing(undefined)
+    }} />{hint && <small id={hintId} className="danger-text" role="status">{hint}</small>}</label>
+}
+
+export function WorkoutTiming({ run }: { run: History }) {
+  const { start, end, durationMs } = workoutTiming(run)
+  if (!start && !end) return null
+  const minutes = durationMs === undefined ? undefined : Math.floor(durationMs / 60_000)
+  const duration = minutes === undefined ? undefined : minutes === 0 ? Math.floor(durationMs! / 1000) + ' сек.' :
+    minutes < 60 ? minutes + ' мин.' : `${Math.floor(minutes / 60)} ч ${minutes % 60} мин.`
+  return <dl className="workout-timing">
+    {start && <div><dt>Начало тренировки</dt><dd>{start}</dd></div>}
+    {end && <div><dt>Завершение тренировки</dt><dd>{end}</dd></div>}
+    {duration && <div><dt>Продолжительность</dt><dd>{duration}</dd></div>}
+  </dl>
 }
 export function Summary({ target, exercise }: { target: Prescription; exercise?: Exercise }) {
   return <div className="exercise-metrics">
@@ -44,7 +80,7 @@ export function WorkoutItemRow({ item }: { item: WorkoutItem }) {
   const done = item.sets.filter(set => set.done).length
   return <div className="lined-row">
     <span className="feature-icon"><Dumbbell size={20} /></span>
-    <div><strong>{item.exercise.name}</strong><div className="exercise-metrics"><span><Layers3 />{done} из {item.sets.length} подх.</span></div></div>
+    <div><strong>{item.exercise.name}</strong><div className="exercise-metrics"><span><Layers3 />{done} из {item.plannedSets ?? item.sets.length} подх.</span></div></div>
   </div>
 }
 export const timeText = (ms: number) => {

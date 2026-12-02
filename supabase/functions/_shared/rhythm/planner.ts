@@ -1,4 +1,4 @@
-import { START, addDays, daysBetween, weekday, type Exercise, type History, type Muscle, type Plan, type Prescription, type Program, type Session } from './model.ts'
+import { DEFAULT_REPS, START, addDays, daysBetween, weekday, type Exercise, type History, type Muscle, type Plan, type Prescription, type Program, type Session } from './model.ts'
 
 export function prescription(exercise: Exercise, program: Program): Prescription {
   const target = program.targets[exercise.id]
@@ -6,7 +6,7 @@ export function prescription(exercise: Exercise, program: Program): Prescription
   const usualWeight = exercise.id === 'curl' ? 8 : weights[0] ?? 0
   const desired = target?.weight ?? usualWeight
   const weight = exercise.metric === 'weight' ? weights.filter(x => x <= desired).at(-1) ?? weights[0] ?? 0 : 0
-  return { exerciseId: exercise.id, sets: target?.sets ?? 3, reps: exercise.metric === 'time' ? 0 : target?.reps ?? (exercise.id === 'curl' ? 12 : 8),
+  return { exerciseId: exercise.id, sets: target?.sets ?? 3, reps: exercise.metric === 'time' ? 0 : target?.reps ?? DEFAULT_REPS,
     seconds: exercise.metric === 'time' ? target?.seconds ?? 25 : 0, weight, rest: target?.rest ?? 75 }
 }
 

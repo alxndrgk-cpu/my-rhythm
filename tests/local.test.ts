@@ -5,13 +5,39 @@ import { defaultPreferences, defaultProgram, newId, type Plan } from '../supabas
 import { prescription } from '../supabase/functions/_shared/rhythm/planner.ts'
 import { initialHistory, unpack } from '../supabase/functions/_shared/rhythm/records.ts'
 import { exportBackup, importBackup } from '../src/data/backup'
-import { mergeLocal, mutate, readLocal, rememberForecast } from '../src/data/local'
+import { editLocalRun, mergeLocal, mergeRemote, mutate, readLocal, rememberForecast } from '../src/data/local'
 import { completeSession, startSession } from '../src/domain/training'
 
 const catalog = exerciseMap([])
 const plan: Plan = { date: '2026-12-02', status: 'planned', items: [prescription(catalog.get('curl')!, defaultProgram)] }
 
 describe('IndexedDB, история и резервная копия', () => {
+  it('правит одну строку истории, сохраняет времена и не теряет локальную правку при запоздалой синхронизации', async () => {
+    const id = newId()
+    const run = completeSession(startSession(plan, catalog, 1000), 2300)
+    const { entries } = await mutate(id, [{ kind: 'run', id: run.id, value: run }])
+    const stamp = entries[0]
+    const items = structuredClone(run.items)
+    items[0].sets.forEach(set => { set.done = true })
+    await editLocalRun(id, run, items, stamp)
+    await mergeRemote(id, entries)
+    await mergeLocal(id, importBackup(exportBackup(entries)).entries)
+    const result = (await readLocal(id)).entries
+    expect(result).toHaveLength(1)
+    expect(result[0].value).toMatchObject({ status: 'complete', startedAt: 1000, endedAt: 2300, editRevision: 1 })
+    await expect(editLocalRun(id, run, run.items, stamp)).rejects.toThrow('тренировка уже изменилась')
+    expect(unpack(importBackup(exportBackup(result)).entries).history.filter(item => item.id === run.id)).toHaveLength(1)
+  })
+
+  it('подтверждает начальную запись под прежним идентификатором и без вымышленного времени', async () => {
+    const id = newId()
+    const items = structuredClone(initialHistory.items)
+    items[0].sets[0].done = true
+    items[0].sets[0].actual = { weight: 8, reps: 12, seconds: 0 }
+    await editLocalRun(id, initialHistory, items)
+    expect(unpack((await readLocal(id)).entries).history).toEqual([expect.objectContaining({ id: initialHistory.id,
+      startedAt: 0, endedAt: 0, status: 'partial', editRevision: 1 })])
+  })
   it('сохраняет запись и закрывает черновик атомарно, изолируя профили', async () => {
     const id = newId()
     const draft = startSession(plan, catalog)

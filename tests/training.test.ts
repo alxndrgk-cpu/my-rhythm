@@ -4,7 +4,7 @@ import { defaultProgram, type History, type Plan } from '../supabase/functions/_
 import { prescription } from '../supabase/functions/_shared/rhythm/planner.ts'
 import { initialHistory } from '../supabase/functions/_shared/rhythm/records.ts'
 import { exportBackup, importBackup } from '../src/data/backup'
-import { beginRest, completeSession, elapsed, historyCsv, recommend, settleRest, startSession, timeLeft, togglePause, volume } from '../src/domain/training'
+import { beginRest, completeSession, elapsed, historyCsv, recommend, reportActual, reviseHistory, settleRest, startSession, timeLeft, togglePause, volume, workoutTiming } from '../src/domain/training'
 
 const catalog = exerciseMap([])
 const curl = catalog.get('curl')!
@@ -18,6 +18,47 @@ function successful(): History {
 }
 
 describe('Прогрессия и учёт нагрузки', () => {
+  it('считает явно введённые 3×12 для узких отжиманий, включая восстановление черновика', () => {
+    const pushup = catalog.get('pushup-narrow')!
+    const target = prescription(pushup, defaultProgram)
+    expect(target).toMatchObject({ reps: 12, sets: 3 })
+    expect(prescription(pushup, { ...defaultProgram, targets: { [pushup.id]: { ...target, reps: 8 } } }).reps).toBe(8)
+    const draft = startSession({ ...plan, items: [target] }, catalog)
+    expect(completeSession(draft).status).toBe('partial')
+    draft.items[0].sets = draft.items[0].sets.map(set => reportActual(pushup, set, { ...set.actual, reps: 12 }))
+    const [entry] = importBackup(exportBackup([{ kind: 'draft', key: 'draft:' + draft.id, writer: crypto.randomUUID(), version: 1, value: draft }])).entries
+    if (entry.kind !== 'draft' || !entry.value) throw Error('Черновик не восстановлен')
+    const completed = completeSession(entry.value)
+    expect(completed.status).toBe('complete')
+    expect(completed.items[0].sets.every(set => set.done && set.actual.reps === 12)).toBe(true)
+    expect(completed.restSetId).toBeUndefined()
+  })
+
+  it('не считает полностью выполненными серию с недобором повторов или упражнение без подходов', () => {
+    const original = successful()
+    const [item] = original.items
+    const sets = item.sets.map((set, index) => index ? set : { ...set, actual: { ...set.actual, reps: 11 } })
+    const short = reviseHistory(original, [{ ...item, sets }])
+    expect(short.status).toBe('partial')
+    expect(short.items[0].sets[0].done).toBe(true)
+    expect(reviseHistory(original, [item, { exercise: catalog.get('pushup-narrow')!, sets: [] }]).status).toBe('partial')
+    expect(reviseHistory(original, [{ ...item, sets: item.sets.slice(0, 2) }]).status).toBe('partial')
+    expect(reviseHistory(original, [{ ...item, sets: [...item.sets, { ...item.sets[0], done: false }] }]).status).toBe('complete')
+  })
+
+  it('показывает реальные отметки Иркутска и сохраняет их при правке', () => {
+    const start = Date.parse('2026-12-02T08:33:12.123Z')
+    const end = Date.parse('2026-12-02T08:50:12.123Z')
+    const original = completeSession(startSession(plan, catalog, start), end)
+    const revised = reviseHistory(original, original.items)
+    expect(revised).toMatchObject({ id: original.id, startedAt: start, endedAt: end, editRevision: 1 })
+    expect(workoutTiming(revised)).toEqual({ start: '16:33', end: '16:50', durationMs: 17 * 60_000 })
+    const atMidnight = workoutTiming({ ...revised, endedAt: Date.parse('2026-12-02T16:01:00Z') })
+    expect(atMidnight.end).toContain('3 дек.')
+    expect(atMidnight.end).toContain('00:01')
+    expect(workoutTiming(initialHistory)).toEqual({ start: undefined, end: undefined, durationMs: undefined })
+  })
+
   it('сохраняет корректную паузу при переводе часов назад и читает старую копию', () => {
     const draft = startSession(plan, catalog, 1_000)
     const resting = beginRest(draft, draft.items[0].sets[0], 2_000)

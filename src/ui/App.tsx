@@ -1,17 +1,18 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Activity, CalendarDays, ChartNoAxesCombined, Cloud, CloudOff, Dumbbell, House, Settings as SettingsIcon, X } from 'lucide-react'
 import { catalog } from '../../supabase/functions/_shared/rhythm/catalog.ts'
-import { newId, type Plan, type Session } from '../../supabase/functions/_shared/rhythm/model.ts'
-import { initialHistory } from '../../supabase/functions/_shared/rhythm/records.ts'
+import { type History, type Plan, type Session } from '../../supabase/functions/_shared/rhythm/model.ts'
+import { entryKey, initialHistory } from '../../supabase/functions/_shared/rhythm/records.ts'
 import { prescription } from '../../supabase/functions/_shared/rhythm/planner.ts'
 import { useRhythm } from '../data/useRhythm'
+import type { RunStamp } from '../data/local'
 import { startSession } from '../domain/training'
 import { Modal } from './common'
 import { Today } from './Today'
 import { Calendar } from './Calendar'
 import { Exercises } from './Exercises'
 import { Settings } from './Settings'
-import { Workout } from './Workout'
+import { HistoryEditor, Workout } from './Workout'
 
 const Progress = lazy(() => import('./Progress').then(module => ({ default: module.Progress })))
 
@@ -34,7 +35,8 @@ export function App() {
   const [route, setRoute] = useState(readRoute)
   const [active, setActive] = useState<string>()
   const [confirmation, setConfirmation] = useState(false)
-  const [choose, setChoose] = useState<Plan>()
+  const [choose, setChoose] = useState<{ plan: Plan; startedAt: number }>()
+  const [correction, setCorrection] = useState<{ run: History; stamp?: RunStamp; accountId?: string }>()
   const opening = useRef(false)
   const draft = data.drafts.find(item => item.id === active)
 
@@ -65,21 +67,15 @@ export function App() {
   async function launch(plan: Plan) {
     const existing = data.drafts.find(item => item.date === plan.date)
     if (existing) { setActive(existing.id); return }
-    if (plan.items.some(item => item.exerciseId === 'pushup-choice')) { setChoose(plan); return }
-    if (plan.items.length) await open(startSession(plan, data.exercises))
+    const startedAt = Date.now()
+    if (plan.items.some(item => item.exerciseId === 'pushup-choice')) { setChoose({ plan, startedAt }); return }
+    if (plan.items.length) await open(startSession(plan, data.exercises, startedAt))
   }
-  async function verifyInitial() {
-    const existing = data.drafts.find(item => item.date === initialHistory.date)
-    if (!existing) {
-      const session = structuredClone(initialHistory)
-      const draft: Session = { ...session, id: newId(), startedAt: Date.now(), endedAt: undefined, items: session.items.map(item => ({
-        ...item, sets: item.sets.map(set => ({ ...set, id: newId(), actual: { weight: 0, reps: 0, seconds: 0 } })),
-      })) }
-      delete (draft as Partial<typeof initialHistory>).unconfirmed
-      delete (draft as Partial<typeof initialHistory>).status
-      await open(draft)
-    } else setActive(existing.id)
-    setConfirmation(true)
+  function editWorkout(run: History) {
+    const existing = run.unconfirmed && data.drafts.find(item => item.date === initialHistory.date)
+    if (existing) { setActive(existing.id); setConfirmation(true); return }
+    const stamp = data.entries.find(item => item.key === entryKey('run', run.id))
+    setCorrection({ run, stamp, accountId: data.account?.id })
   }
   function finish() {
     setActive(undefined)
@@ -101,22 +97,24 @@ export function App() {
       </div>
       {data.issue && <div className="notice error" role="alert"><span>{data.issue}</span><button className="icon-button" onClick={() => data.notify('')} aria-label="Закрыть сообщение"><X size={18} /></button></div>}
       {!data.ready ? <div className="card empty" role="status">Открываем дневник…</div> :
-        route.key === 'today' ? <Today data={data} launch={launch} resume={id => setActive(id)} /> :
-        route.key === 'calendar' ? <Calendar key={route.date ?? 'month'} data={data} date={route.date} launch={launch} verifyInitial={verifyInitial} /> :
+        route.key === 'today' ? <Today data={data} launch={launch} resume={id => setActive(id)} editWorkout={editWorkout} /> :
+        route.key === 'calendar' ? <Calendar key={route.date ?? 'month'} data={data} date={route.date} launch={launch} editWorkout={editWorkout} /> :
         route.key === 'exercises' ? <Exercises key={data.account?.id ?? 'guest'} data={data} /> :
         route.key === 'progress' ? <Suspense fallback={<div className="card empty" role="status">Открываем прогресс…</div>}>
-          <Progress data={data} verifyInitial={verifyInitial} /></Suspense> : <Settings data={data} />}
+          <Progress data={data} editWorkout={editWorkout} /></Suspense> : <Settings data={data} />}
     </main>
     {activeDraft}
+    {correction && correction.accountId === data.account?.id && <HistoryEditor key={correction.run.id} data={data} run={correction.run}
+      onClose={() => setCorrection(undefined)} onSave={items => data.editRun(correction.run, items, correction.stamp)} />}
     {choose && <Modal title="Какие отжимания выполнить?" onClose={() => setChoose(undefined)}>
       <p className="muted">Выбор добавится в программу. При выборе нескольких разновидностей они будут чередоваться.</p>
       <div className="stack compact">{catalog.filter(item => item.family === 'pushup' && item.equipment.every(gear => gear === 'Без оборудования' || data.program.equipment.includes(gear))).map(item =>
         <button key={item.id} className="button secondary full" onClick={async () => {
           const program = { ...data.program, selected: [...new Set([...data.program.selected.filter(id => id !== 'pushup-choice'), item.id])], manualChoices: true }
-          const plan = { ...choose, items: choose.items.map(target => target.exerciseId === 'pushup-choice' ? prescription(item, program) : target) }
+          const plan = { ...choose.plan, items: choose.plan.items.map(target => target.exerciseId === 'pushup-choice' ? prescription(item, program) : target) }
           if (await data.save([{ kind: 'program', id: 'main', value: program }, ...(data.plans[plan.date] ? [{ kind: 'plan' as const, id: plan.date, value: plan }] : [])])) {
             setChoose(undefined)
-            await open(startSession(plan, data.exercises))
+            await open(startSession(plan, data.exercises, choose.startedAt))
           }
         }}>{item.name}</button>)}</div>
     </Modal>}

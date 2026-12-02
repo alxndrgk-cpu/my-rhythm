@@ -1,4 +1,4 @@
-import { EFFORT, numberFmt, newId, type Effort, type Exercise, type History, type Plan, type Program, type Session, type WorkoutSet } from '../../supabase/functions/_shared/rhythm/model.ts'
+import { EFFORT, fmtDate, numberFmt, newId, todayAt, ZONE, type Effort, type Exercise, type History, type Plan, type Program, type Session, type WorkoutItem, type WorkoutSet } from '../../supabase/functions/_shared/rhythm/model.ts'
 import { prescription } from '../../supabase/functions/_shared/rhythm/planner.ts'
 
 export function makeSet(target: WorkoutSet['planned']): WorkoutSet {
@@ -10,7 +10,7 @@ export function startSession(plan: Plan, exercises: Map<string, Exercise>, now =
     id: newId(), date: plan.date, startedAt: now, pausedMs: 0, effort: '', pain: false, reserve: null, comment: '',
     items: plan.items.flatMap(target => {
       const exercise = exercises.get(target.exerciseId)
-      return exercise ? [{ exercise, sets: Array.from({ length: target.sets }, () => makeSet({
+      return exercise ? [{ exercise, plannedSets: target.sets, sets: Array.from({ length: target.sets }, () => makeSet({
         weight: target.weight, reps: target.reps, seconds: target.seconds, rest: target.rest,
       })) }] : []
     }),
@@ -19,10 +19,45 @@ export function startSession(plan: Plan, exercises: Map<string, Exercise>, now =
 export function completeSession(session: Session, now = Date.now()): History {
   const stop = session.pausedAt ?? now
   const normalized = settleRest(session, stop)
-  const sets = session.items.flatMap(item => item.sets)
-  return { ...normalized, endedAt: now, pausedAt: undefined,
+  const items = normalized.items.map(item => ({ ...item, sets: item.sets.map(set => set.reported
+    ? { ...set, done: validActual(item.exercise, set), reported: undefined } : set) }))
+  return { ...normalized, items, endedAt: now, pausedAt: undefined,
     pausedMs: accumulatedPause(session, now),
-    status: sets.length > 0 && sets.every(set => set.done) ? 'complete' : 'partial' }
+    status: workoutResult(items) }
+}
+
+export const validActual = (exercise: Exercise, set: WorkoutSet) => exercise.metric === 'time' ? set.actual.seconds > 0 :
+  set.actual.reps > 0 && (exercise.metric !== 'weight' || set.actual.weight > 0)
+
+export function reportActual(exercise: Exercise, set: WorkoutSet, actual: WorkoutSet['actual']) {
+  return { ...set, actual, reported: (exercise.metric === 'time' ? actual.seconds : actual.reps) > 0 || undefined }
+}
+
+export const recordedSet = (exercise: Exercise, set: WorkoutSet) => (set.done || set.reported === true) && validActual(exercise, set)
+
+export function workoutResult(items: WorkoutItem[]): History['status'] {
+  return items.length && items.every(({ exercise, sets, plannedSets }) => {
+    const required = plannedSets || sets.length
+    return required > 0 && sets.filter(set => recordedSet(exercise, set) &&
+      (exercise.metric === 'time' ? set.actual.seconds >= set.planned.seconds : set.actual.reps >= set.planned.reps)).length >= required
+  }) ? 'complete' : 'partial'
+}
+
+export function reviseHistory(run: History, items: WorkoutItem[]): History {
+  const revised = items.map((item, index) => ({ ...item, plannedSets: run.items[index]?.plannedSets ?? run.items[index]?.sets.length ?? item.sets.length }))
+  return { ...run, items: revised, status: workoutResult(revised), unconfirmed: undefined, editRevision: (run.editRevision ?? 0) + 1 }
+}
+
+const timeInZone = new Intl.DateTimeFormat('ru-RU', { timeZone: ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+export function workoutTiming(run: Pick<History, 'date' | 'startedAt' | 'endedAt'>) {
+  const format = (stamp: number) => {
+    if (!stamp || !Number.isFinite(stamp)) return undefined
+    const date = todayAt(new Date(stamp))
+    const clock = timeInZone.format(stamp)
+    return date === run.date ? clock : `${fmtDate(date, { day: 'numeric', month: 'short', year: 'numeric' })}, ${clock}`
+  }
+  return { start: format(run.startedAt), end: format(run.endedAt),
+    durationMs: run.startedAt > 0 && run.endedAt >= run.startedAt ? run.endedAt - run.startedAt : undefined }
 }
 const accumulatedPause = (session: Session, now: number) => Math.max(0, session.pausedMs) + Math.max(0, now - (session.pausedAt ?? now))
 export const timeLeft = (session: Session, now = Date.now()) => Math.max(0,

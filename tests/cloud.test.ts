@@ -9,7 +9,7 @@ import { prescription } from '../supabase/functions/_shared/rhythm/planner.ts'
 import { entryKey, unpack, type Entry } from '../supabase/functions/_shared/rhythm/records.ts'
 import { exportBackup, importBackup } from '../src/data/backup'
 import { reconcile } from '../src/data/cloud'
-import { mergeRemote, mutate, readLocal } from '../src/data/local'
+import { editLocalRun, mergeRemote, mutate, readLocal } from '../src/data/local'
 import { completeSession, startSession } from '../src/domain/training'
 
 const alice = '10000000-0000-4000-8000-000000000001'
@@ -36,6 +36,7 @@ beforeAll(async () => {
     insert into auth.users values ('${alice}'), ('${bob}');
   `)
   await db.exec(await readFile('supabase/migrations/20261201000000_rhythm.sql', 'utf8'))
+  await db.exec(await readFile('supabase/migrations/20261202000000_rhythm_history_edits.sql', 'utf8'))
 }, 15_000)
 beforeEach(async () => {
   connected = true
@@ -111,6 +112,32 @@ async function sync(profile: string, userId: string, supabase: ReturnType<typeof
 }
 
 describe('Клиент Supabase с локальным транспортом и настоящими SQL-политиками', () => {
+  it('синхронизирует правку того же результата между устройствами и отклоняет устаревшую копию и изменение времени', async () => {
+    const first = await signIn(), second = await signIn(), outsider = await signIn('bob@example.test')
+    const a = newId(), b = newId()
+    const run = completeSession(startSession(plan, catalog, 1000), 3000)
+    await mutate(a, [{ kind: 'run', id: run.id, value: run }])
+    await sync(a, alice, first)
+    const { entries } = await sync(b, alice, second)
+    const original = entries.find(entry => entry.key === entryKey('run', run.id))!
+    const items = structuredClone(run.items)
+    items[0].sets.forEach(set => { set.done = true })
+    connected = false
+    await editLocalRun(b, run, items, original)
+    expect(unpack((await readLocal(b)).entries).history.find(item => item.id === run.id)?.status).toBe('complete')
+    connected = true
+    await sync(b, alice, second)
+    const result = (await sync(a, alice, first)).entries.filter(entry => entry.key === original.key)
+    expect(result).toHaveLength(1)
+    const [edited] = result
+    if (edited.kind !== 'run' || !edited.value) throw Error('Правка не синхронизировалась')
+    expect(edited.value).toMatchObject({ editRevision: 1, status: 'complete', startedAt: 1000, endedAt: 3000 })
+    const spoofed = { ...edited, version: edited.version + 5, value: { ...edited.value, editRevision: 2, endedAt: 5000 } }
+    expect((await first.rpc('merge_rhythm_records', { expected_user: alice, changes: [{ ...original, version: edited.version + 4 }, spoofed] })).error).toBeNull()
+    expect((await outsider.rpc('merge_rhythm_records', { expected_user: alice, changes: [edited] })).error?.code).toBe('42501')
+    expect((await reconcile(alice, [], first)).find(entry => entry.key === original.key)).toEqual(edited)
+  }, 10_000)
+
   it('обрабатывает отказ Auth, действующую сессию и выход', async () => {
     const supabase = client()
     const invalid = await supabase.auth.signInWithPassword({ email: 'alice@example.test', password: 'invalid' })

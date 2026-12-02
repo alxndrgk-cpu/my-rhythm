@@ -17,9 +17,16 @@ export const initialHistory: History = {
 
 export function isNewer(a: Entry, b?: Entry) {
   if (!b) return true
-  if (b.kind === 'run') return false
+  if (b.kind === 'run') {
+    if (a.kind !== 'run' || !a.value || !b.value || !a.value.editRevision || !sameWorkout(a.value, b.value)) return false
+    if (a.value.editRevision !== b.value.editRevision) return a.value.editRevision > (b.value.editRevision ?? 0)
+  }
   if (a.kind === 'draft' && b.kind === 'draft' && (a.value === null) !== (b.value === null)) return a.value === null
   return a.version > b.version || (a.version === b.version && a.writer > b.writer)
+}
+export function sameWorkout(a: History, b: History) {
+  return a.id === b.id && a.date === b.date && (a.startedAt || 0) === (b.startedAt || 0) &&
+    (a.endedAt || 0) === (b.endedAt || 0) && a.pausedMs === b.pausedMs
 }
 export function mergeEntries(base: Entry[], incoming: Entry[]) {
   const result = new Map(base.map(entry => [entry.key, entry]))

@@ -6,6 +6,7 @@ import { pushConfigured, readPushStatus, subscribePush, supabase, testPush, unsu
 import { readLocal } from '../data/local'
 import type { Rhythm } from '../data/useRhythm'
 import { historyCsv } from '../domain/training'
+import { normalizeNumericText, parseNumericText } from '../domain/numbers'
 import { Heading, Modal } from './common'
 import { go } from './App'
 
@@ -86,9 +87,8 @@ export function Settings({ data }: { data: Rhythm }) {
   }
   function addWeight(event: FormEvent) {
     event.preventDefault()
-    const normalized = weight.trim().replace(',', '.')
-    const kg = Number(normalized)
-    if (!/^\d+(?:\.\d{1,2})?$/.test(normalized) || !(kg > 0 && kg <= 1000)) {
+    const kg = parseNumericText(weight, 0.01, 1000, 0.01)
+    if (kg === undefined) {
       setError('Введите вес от 0,01 до 1000 кг с точностью до двух знаков.'); return
     }
     if (data.program.weights.length >= 200) { setError('В каталоге можно сохранить до 200 значений.'); return }
@@ -121,7 +121,7 @@ export function Settings({ data }: { data: Rhythm }) {
         <h3>Доступные веса одной гантели</h3><p className="muted">Добавьте каждый вес, включая комбинации разборных гантелей.</p>
         <div className="chips">{data.program.weights.map(kg => <button key={kg} className="chip" aria-label={'Удалить вес ' + numberFmt(kg) + ' кг'}
           onClick={() => program({ ...data.program, weights: data.program.weights.filter(item => item !== kg) })}>{numberFmt(kg)} кг <X size={15} /></button>)}</div>
-        <form onSubmit={addWeight} className="inline-form"><input aria-label="Новый вес гантели" value={weight} onChange={event => setWeight(event.target.value)} inputMode="decimal" placeholder="Например, 7,5" />
+        <form onSubmit={addWeight} className="inline-form"><input aria-label="Новый вес гантели" value={weight} onChange={event => setWeight(normalizeNumericText(event.target.value))} inputMode="decimal" placeholder="Например, 7,5" />
           <button className="button secondary">Добавить вес</button></form>
       </section>
       <section className="card settings-card">

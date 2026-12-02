@@ -243,6 +243,7 @@ legend { margin-bottom: 6px; }
 .recommendation p { margin: 7px 0; color: var(--muted); font-size: .93rem; }
 .history-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 8px 0; border-top: 1px solid var(--line); }
 .history-row .next-row { margin-bottom: 2px; }
+.history-row > .workout-timing { flex-basis: 100%; }
 .muscle-row { margin-top: 11px; }
 .muscle-row > div:first-child { display: flex; justify-content: space-between; margin-bottom: 5px; font-size: .86rem; }
 .bar-track { height: 6px; overflow: hidden; border-radius: 999px; background: var(--inset); }
@@ -258,6 +259,10 @@ legend { margin-bottom: 6px; }
 .workout-summary strong { font-size: 1.65rem; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
 .workout-summary strong span { font-size: .9rem; color: var(--muted); letter-spacing: 0; }
 .workout-time { display: flex; align-items: center; gap: 7px; }
+.workout-timing { display: grid; gap: 4px; margin: 8px 0; font-size: .83rem; }
+.workout-timing div { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; }
+.workout-timing dt { color: var(--muted); }
+.workout-timing dd { margin: 0; font-variant-numeric: tabular-nums; }
 .save-status { font-size: .82rem; color: var(--muted); margin-top: -12px; }
 .rest-timer { display: flex; align-items: center; gap: 12px; padding: 10px; background: var(--accent-bg); color: var(--accent-text); border-radius: 12px; }
 .rest-timer > div { flex: 1; display: grid; }
