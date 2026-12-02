@@ -5,6 +5,7 @@ import { buildSchedule } from '../../supabase/functions/_shared/rhythm/planner.t
 import { unpack, type Entry, type Mutation } from '../../supabase/functions/_shared/rhythm/records.ts'
 import { reconcile, supabase } from './cloud'
 import { editLocalRun, mergeLocal, mergeRemote, mutate, readLocal, rememberForecast, type RunEntry, type RunStamp } from './local'
+import { STARTUP_WAIT_MS, SYNC_WAIT_MS, startupView, withRequestDeadline, type StartupPhase } from './startup'
 
 const GUEST = 'guest'
 const offlineAccountKey = 'my-rhythm-offline-account'
@@ -13,7 +14,7 @@ const message = (error: unknown) => error instanceof Error ? error.message :
   typeof error === 'object' && error && 'message' in error ? String(error.message) : String(error)
 
 function cachedOfflineAccount() {
-  if (!supabase || navigator.onLine) return null
+  if (!supabase) return null
   try {
     const id = localStorage.getItem(offlineAccountKey)
     return id && /^[a-f0-9-]{36}$/i.test(id) ? { id } : null
@@ -27,14 +28,23 @@ function broadcast(id: string) {
 }
 
 export function useRhythm() {
-  const [account, setAccount] = useState<{ id: string; email?: string } | null>(cachedOfflineAccount)
+  const [storedAccount] = useState(cachedOfflineAccount)
+  const [account, setAccount] = useState<{ id: string; email?: string } | null>(() => navigator.onLine ? null : storedAccount)
   const [authReady, setAuthReady] = useState(!supabase || !navigator.onLine)
+  const [authUnavailable, setAuthUnavailable] = useState(false)
   const [loaded, setLoaded] = useState<Snapshot>()
   const [issue, setIssue] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
   const [today, setToday] = useState(todayAt)
   const [syncStatus, setSyncStatus] = useState('На устройстве')
   const [revision, setRevision] = useState(0)
+  const [cloudState, setCloudState] = useState<{ id: string; phase: 'connect' | 'sync' | 'training' | 'current' | 'unavailable' }>()
+  const [launchResult, setLaunchResult] = useState<StartupPhase>()
+  const [launchAttempt, setLaunchAttempt] = useState(0)
+  const [expired, setExpired] = useState(false)
+  const [storageError, setStorageError] = useState(false)
+  const authConfirmed = useRef(!supabase)
+  const refreshAuth = useRef<() => void>(undefined)
   const syncing = useRef(new Map<string, { pending: boolean }>())
   const id = account?.id ?? GUEST
   const active = useRef(id)
@@ -47,23 +57,59 @@ export function useRhythm() {
   const notify = useCallback((value: string) => setIssue(value), [])
 
   useEffect(() => {
-    if (!supabase) return
-    const { data } = supabase.auth.onAuthStateChange((event, session) => {
-      const fallback = event === 'SIGNED_OUT' ? null : cachedOfflineAccount()
+    const client = supabase
+    if (!client) return
+    let disposed = false, checking = false, generation = 0
+    const resolve = (user: { id: string; email?: string } | null, unavailable = false) => {
+      if (disposed) return
+      authConfirmed.current = !unavailable
       try {
-        if (session?.user) localStorage.setItem(offlineAccountKey, session.user.id)
-        else if (event === 'SIGNED_OUT' || navigator.onLine) localStorage.removeItem(offlineAccountKey)
+        if (user) localStorage.setItem(offlineAccountKey, user.id)
+        else if (!unavailable) localStorage.removeItem(offlineAccountKey)
       } catch { /* IndexedDB remains available when localStorage is restricted. */ }
-      setAccount(session?.user ?? fallback)
+      setAccount(user ?? (unavailable ? cachedOfflineAccount() : null))
+      setAuthUnavailable(unavailable)
       setAuthReady(true)
+    }
+    const refresh = () => {
+      if (!navigator.onLine || checking) return
+      checking = true
+      const request = generation
+      // INITIAL_SESSION omits the reason for a missing session. Read it through the SDK.
+      void client.auth.getSession().then(({ data, error }) => {
+        if (request !== generation) return
+        const status = error?.status ?? 0
+        const unavailable = (!navigator.onLine && !data.session) || (!!error && (status < 400 || status >= 500 || status === 429))
+        resolve(data.session?.user ?? null, unavailable)
+      }).catch(() => { if (request === generation) resolve(null, true) }).finally(() => { checking = false })
+    }
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') return
+      generation++
+      resolve(session?.user ?? null)
     })
-    return () => data.subscription.unsubscribe()
+    refreshAuth.current = refresh
+    refresh()
+    const reconnect = () => { if (!authConfirmed.current) refresh() }
+    const poll = window.setInterval(reconnect, 30_000)
+    window.addEventListener('online', reconnect)
+    return () => {
+      disposed = true
+      refreshAuth.current = undefined
+      data.subscription.unsubscribe()
+      clearInterval(poll)
+      window.removeEventListener('online', reconnect)
+    }
   }, [])
 
   useEffect(() => {
     if (!authReady) return
+    let disposed = false
     setSyncStatus(id === GUEST ? 'На устройстве' : 'Ожидает синхронизации')
-    readLocal(id).then(apply).catch(error => notify(message(error)))
+    setStorageError(false)
+    readLocal(id).then(next => { if (!disposed) apply(next) }).catch(error => {
+      if (!disposed) { setStorageError(true); notify(message(error)) }
+    })
     let channel: BroadcastChannel | undefined
     if ('BroadcastChannel' in window) {
       channel = new BroadcastChannel('my-rhythm-local')
@@ -71,8 +117,21 @@ export function useRhythm() {
         if (data === id) readLocal(id).then(apply).catch(error => notify(message(error)))
       }
     }
-    return () => channel?.close()
-  }, [id, authReady, apply, notify])
+    return () => { disposed = true; channel?.close() }
+  }, [id, authReady, launchAttempt, apply, notify])
+
+  useEffect(() => {
+    if (launchResult) return
+    const timer = window.setTimeout(() => {
+      setExpired(true)
+      if (!authConfirmed.current && navigator.onLine) {
+        setAccount(cachedOfflineAccount())
+        setAuthUnavailable(true)
+        setAuthReady(true)
+      }
+    }, STARTUP_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [launchResult, launchAttempt])
 
   useEffect(() => {
     const update = () => { setOnline(navigator.onLine); setToday(todayAt()) }
@@ -88,8 +147,9 @@ export function useRhythm() {
     }
   }, [])
 
-  const sync = useCallback(async () => {
+  const sync = useCallback(async (): Promise<void> => {
     if (id === GUEST || active.current !== id || !navigator.onLine) return
+    if (authUnavailable) { refreshAuth.current?.(); return }
     const inFlight = syncing.current.get(id)
     if (inFlight) { inFlight.pending = true; return }
     const state = { pending: false }
@@ -97,9 +157,13 @@ export function useRhythm() {
     try {
       do {
         state.pending = false
+        setCloudState({ id, phase: 'connect' })
         setSyncStatus('Синхронизация…')
         const current = await readLocal(id)
-        const remote = await reconcile(id, current.entries)
+        const remote = await withRequestDeadline(SYNC_WAIT_MS, signal => reconcile(id, current.entries, supabase, {
+          signal, onConnected: () => { if (active.current === id && !signal.aborted) setCloudState({ id, phase: 'sync' }) },
+        }))
+        if (active.current === id) setCloudState({ id, phase: 'training' })
         const result = await mergeRemote(id, remote)
         apply(result)
         const previous = new Map(current.entries.map(entry => [entry.key, entry]))
@@ -107,21 +171,35 @@ export function useRhythm() {
           const old = previous.get(entry.key)
           return !old || old.version !== entry.version || old.writer !== entry.writer
         })) broadcast(id)
-        if (active.current === id) setSyncStatus('Синхронизировано')
+        if (active.current === id) {
+          setCloudState({ id, phase: 'current' })
+          setSyncStatus('Синхронизировано')
+          setExpired(false)
+        }
       } while (state.pending && active.current === id && navigator.onLine)
     } catch (error) {
-      if (active.current === id) setSyncStatus('Синхронизация прервана · ' + message(error))
+      if (active.current === id) {
+        setCloudState({ id, phase: 'unavailable' })
+        setSyncStatus('Синхронизация прервана · ' + message(error))
+      }
     } finally {
       syncing.current.delete(id)
+      if (state.pending && active.current === id && navigator.onLine) queueMicrotask(() => { void sync() })
     }
-  }, [id, apply])
+  }, [id, authUnavailable, apply])
 
   useEffect(() => {
-    if (!account || !online) return
-    const timer = window.setTimeout(sync, 450)
+    if (!account || !online || authUnavailable) return
+    void sync()
     const poll = window.setInterval(sync, 30_000)
-    return () => { clearTimeout(timer); clearInterval(poll) }
-  }, [sync, account?.id, online, revision])
+    return () => clearInterval(poll)
+  }, [sync, account?.id, online, authUnavailable, launchAttempt])
+
+  useEffect(() => {
+    if (!account || !online || !revision || authUnavailable) return
+    const timer = window.setTimeout(sync, 450)
+    return () => clearTimeout(timer)
+  }, [sync, account?.id, online, revision, authUnavailable])
 
   const commit = async (write: () => Promise<Snapshot>) => {
     try {
@@ -145,15 +223,34 @@ export function useRhythm() {
   const schedule = useMemo(() => buildSchedule(data.program, exercises, data.plans, data.history, data.drafts, today, addDays(today, 75)), [data, exercises, today])
   const fingerprint = JSON.stringify([...schedule.plans.values()].filter(plan => plan.status === 'planned' && plan.date >= today))
   const ready = !!entries && authReady
+  const cloud = cloudState?.id === id ? cloudState.phase : undefined
+  const launch = startupView({ online, account: !!account || (!authReady && !!storedAccount), authReady, authUnavailable, hasSnapshot: !!snapshot,
+    hasSavedData: !!snapshot && !!(snapshot.entries.length || snapshot.forecast.length || snapshot.archivedRuns?.length),
+    cloud, expired, storageError, configured: !!supabase })
+  const retryStartup = useCallback(() => {
+    setExpired(false)
+    setStorageError(false)
+    setCloudState(undefined)
+    if (navigator.onLine) { setAuthUnavailable(false); refreshAuth.current?.() }
+    setLaunchAttempt(attempt => attempt + 1)
+  }, [])
   useEffect(() => {
-    if (!ready) return
+    if (!launchResult && launch.complete) setLaunchResult(launch.phase)
+  }, [launchResult, launch.complete, launch.phase])
+  const startup = launchResult ? { phase: launchResult, complete: true, retry: false } : launch
+  const connectionNotice = !online ? 'Автономный режим' : authUnavailable || cloud === 'unavailable' ||
+    (expired && cloud !== 'current' && !!account) ? 'Нет соединения с сервером' : undefined
+
+  useEffect(() => {
+    if (!ready || !startup.complete) return
     rememberForecast(id, today, JSON.parse(fingerprint)).then(result => {
       if (result.entries.length !== entries?.length) {
         apply(result)
         setRevision(current => current + 1)
       }
     }).catch(error => notify(message(error)))
-  }, [ready, today, id, fingerprint, apply, notify])
-  return { ...data, exercises, entries: entries ?? [], archivedRuns: snapshot?.archivedRuns ?? [], schedule, ready, today, account, online, syncStatus, issue, notify, save, editRun, importEntries, sync }
+  }, [ready, startup.complete, today, id, fingerprint, apply, notify])
+  return { ...data, exercises, entries: entries ?? [], archivedRuns: snapshot?.archivedRuns ?? [], schedule, ready, today, account, online, syncStatus,
+    startup, retryStartup, connectionNotice, issue, notify, save, editRun, importEntries, sync }
 }
 export type Rhythm = ReturnType<typeof useRhythm>

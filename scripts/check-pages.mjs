@@ -33,7 +33,8 @@ function listFiles(dir, prefix = '') {
 }
 
 const files = listFiles(output)
-const fixed = ['index.html', 'sw.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png']
+const startupImages = ['splash/iphone-16-pro-dark.png', 'splash/iphone-16-pro-light.png']
+const fixed = ['index.html', 'sw.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', ...startupImages]
 for (const file of files) {
   check(fixed.includes(file) || /^assets\/[a-z0-9._-]+\.(?:js|css|jpe?g|png|webp|avif|svg|woff2?)$/i.test(file),
     'В сборке обнаружен файл вне списка публикуемых ресурсов.')
@@ -43,12 +44,17 @@ for (const file of fixed) check(files.includes(file), 'В сборке отсу�
 const read = file => readFileSync(resolve(output, file), 'utf8')
 const html = read('index.html')
 const htmlPaths = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)].map(match => match[1])
-const requiredLinks = ['manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png']
+const requiredLinks = ['manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png', ...startupImages]
 check(requiredLinks.every(file => htmlPaths.includes(base + file)), 'Иконки или манифест имеют неверный путь.')
 check(htmlPaths.some(path => path.endsWith('.js')) && htmlPaths.some(path => path.endsWith('.css')),
   'В index.html отсутствует модуль приложения или таблица стилей.')
 for (const path of htmlPaths) {
   check(path.startsWith(base) && files.includes(path.slice(base.length)), 'Путь к ресурсу в index.html не соответствует сборке.')
+}
+for (const image of startupImages) {
+  const png = readFileSync(resolve(output, image))
+  check(png.length >= 24 && png.toString('ascii', 12, 16) === 'IHDR' && png.readUInt32BE(16) === 1206 && png.readUInt32BE(20) === 2622,
+    'Системная заставка iPhone должна быть портретным PNG 1206 × 2622.')
 }
 
 const manifest = JSON.parse(read('manifest.webmanifest'))

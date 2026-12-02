@@ -10,14 +10,17 @@ export const supabase = url && publicKey ? createClient(url, publicKey) : null
 export const pushConfigured = Boolean(supabase && vapid)
 type Row = { record_key: string; kind: Entry['kind']; version: number; writer: string; payload: unknown }
 
-async function readRecords(client: SupabaseClient, userId: string) {
+type SyncOptions = { signal?: AbortSignal; onConnected?: () => void }
+async function readRecords(client: SupabaseClient, userId: string, { signal, onConnected }: SyncOptions) {
   const server: Entry[] = []
   let last = ''
   for (;;) {
-    const { data, error } = await client.from('rhythm_records')
+    const request = client.from('rhythm_records')
       .select('record_key,kind,version,writer,payload').eq('user_id', userId).gt('record_key', last)
       .order('record_key').limit(500)
+    const { data, error } = await (signal ? request.retry(false).abortSignal(signal) : request)
     if (error) throw error
+    if (!last) onConnected?.()
     const batch = data as Row[]
     for (const row of batch) server.push(parseEntry({ key: row.record_key, kind: row.kind, version: row.version, writer: row.writer, value: row.payload }))
     if (batch.length < 500) break
@@ -26,17 +29,18 @@ async function readRecords(client: SupabaseClient, userId: string) {
   return server
 }
 
-export async function reconcile(userId: string, local: Entry[], client = supabase) {
+export async function reconcile(userId: string, local: Entry[], client = supabase, options: SyncOptions = {}) {
   if (!client) return []
-  const server = await readRecords(client, userId)
+  const server = await readRecords(client, userId, options)
   const cloud = new Map(server.map(entry => [entry.key, entry]))
   const push = local.filter(entry => isNewer(entry, cloud.get(entry.key)))
   for (let i = 0; i < push.length; i += 100) {
-    const { error } = await client.rpc('merge_rhythm_records', { expected_user: userId, changes: push.slice(i, i + 100) })
+    const request = client.rpc('merge_rhythm_records', { expected_user: userId, changes: push.slice(i, i + 100) })
+    const { error } = await (options.signal ? request.abortSignal(options.signal) : request)
     if (error) throw error
   }
   // Read authoritative results after writes, including transactions won by another device.
-  return push.length ? readRecords(client, userId) : server
+  return push.length ? readRecords(client, userId, { signal: options.signal }) : server
 }
 
 function webPushSupport() {

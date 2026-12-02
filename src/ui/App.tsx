@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Activity, CalendarDays, ChartNoAxesCombined, Cloud, CloudOff, Dumbbell, House, Settings as SettingsIcon, X } from 'lucide-react'
 import { catalog } from '../../supabase/functions/_shared/rhythm/catalog.ts'
 import { type History, type Plan, type Session } from '../../supabase/functions/_shared/rhythm/model.ts'
@@ -13,6 +13,7 @@ import { Calendar } from './Calendar'
 import { Exercises } from './Exercises'
 import { Settings } from './Settings'
 import { HistoryEditor, Workout } from './Workout'
+import { useStartupScreen } from './Startup'
 
 const Progress = lazy(() => import('./Progress').then(module => ({ default: module.Progress })))
 
@@ -45,17 +46,20 @@ export function App() {
     addEventListener('hashchange', update)
     return () => removeEventListener('hashchange', update)
   }, [])
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!data.ready || !data.startup.complete) return
     const system = matchMedia('(prefers-color-scheme: dark)')
     const update = () => {
       const light = data.preferences.theme === 'light' || (data.preferences.theme === 'system' && !system.matches)
       document.documentElement.dataset.theme = light ? 'light' : 'dark'
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f3f4f6' : '#101216')
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f1f3f6' : '#101216')
+      try { localStorage.setItem('my-rhythm-theme', data.preferences.theme) } catch { /* The selected theme still applies. */ }
     }
     update()
     system.addEventListener('change', update)
     return () => system.removeEventListener('change', update)
-  }, [data.preferences.theme])
+  }, [data.ready, data.startup.complete, data.preferences.theme])
+  useStartupScreen(data.startup, data.retryStartup)
 
   async function open(session: Session) {
     if (opening.current) return
@@ -82,7 +86,7 @@ export function App() {
     setConfirmation(false)
   }
   const activeDraft = draft && <Workout key={draft.id} data={data} draft={draft} confirmInitial={confirmation || draft.date === initialHistory.date} onClose={finish} />
-  return <div className="app-shell">
+  return <div className="app-shell" inert={!data.startup.complete}>
     <aside className="sidebar">
       <a href="#today" className="brand" aria-label="Мой ритм — сегодня"><img src={import.meta.env.BASE_URL + 'icons/icon-192.png'} alt="" /><span>Мой<span> ритм</span><small>ДНЕВНИК ТРЕНИРОВОК</small></span></a>
       <nav className="navigation" aria-label="Основная навигация">
@@ -93,7 +97,9 @@ export function App() {
     <main className="main-content">
       <div className="topline"><a href="#today" className="mobile-brand"><img src={import.meta.env.BASE_URL + 'icons/icon-192.png'} alt="" />Мой ритм</a>
         <span className="desktop-context">Личный дневник</span>
-        <a className="connection" href="#settings" title={data.syncStatus}>{data.online && data.account ? <Cloud size={15} /> : <CloudOff size={15} />}<span>{!data.online ? 'Офлайн' : data.account ? 'Облако' : 'На устройстве'}</span></a>
+        <a className="connection" href="#settings" title={data.connectionNotice ?? data.syncStatus}>
+          {data.connectionNotice || !data.account ? <CloudOff size={15} /> : <Cloud size={15} />}
+          <span>{data.connectionNotice ?? (data.account ? 'Облако' : 'На устройстве')}</span></a>
       </div>
       {data.issue && <div className="notice error" role="alert"><span>{data.issue}</span><button className="icon-button" onClick={() => data.notify('')} aria-label="Закрыть сообщение"><X size={18} /></button></div>}
       {!data.ready ? <div className="card empty" role="status">Открываем дневник…</div> :

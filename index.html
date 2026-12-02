@@ -10,10 +10,95 @@
     <meta name="description" content="Личный план тренировок, журнал подходов и прогресс нагрузки." />
     <link rel="icon" href="%BASE_URL%icons/icon-192.png" />
     <link rel="apple-touch-icon" href="%BASE_URL%icons/apple-touch-icon.png" />
+    <link rel="apple-touch-startup-image" href="%BASE_URL%splash/iphone-16-pro-dark.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" />
+    <link rel="apple-touch-startup-image" href="%BASE_URL%splash/iphone-16-pro-light.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" />
     <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
     <title>Мой ритм</title>
+    <script>
+      try {
+        const theme = localStorage.getItem('my-rhythm-theme');
+        if (theme === 'light' || (theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches)) {
+          document.documentElement.dataset.theme = 'light';
+          document.querySelector('meta[name="theme-color"]').content = '#f1f3f6';
+        }
+      } catch { /* Use the default palette if storage is restricted. */ }
+    </script>
+    <style>
+      :root { color-scheme: dark; --startup-bg: #101216; --startup-text: #f5f5f7; --startup-accent: #ff9a50; --startup-muted: #9299a5; --startup-green: #34c77b; }
+      :root[data-theme="light"] { color-scheme: light; --startup-bg: #f1f3f6; --startup-text: #17191e; --startup-accent: #a63d00; --startup-muted: #5f6775; --startup-green: #067242; }
+      html, body { margin: 0; background: var(--startup-bg); }
+      .startup-screen { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--startup-bg); color: var(--startup-text);
+        padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+        font: 400 1rem/1.45 "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; text-align: center;
+        transition: opacity 220ms ease, visibility 220ms; }
+      .startup-screen[data-complete="true"] { opacity: 0; visibility: hidden; pointer-events: none; }
+      .startup-brand { position: relative; display: grid; justify-items: center; gap: 13px; width: min(100%, 300px); }
+      .startup-brand > img { width: 82px; height: 82px; border-radius: 24px; }
+      .startup-title { margin: 0; font-size: 2rem; font-weight: 790; letter-spacing: -.055em; line-height: 1.1; }
+      .startup-title span { color: var(--startup-accent); }
+      .startup-progress { display: grid; place-items: center; height: 19px; margin-top: 2px; color: var(--startup-green); }
+      .startup-spinner { width: 16px; height: 16px; border: 2px solid var(--startup-muted); border-inline-end-color: var(--startup-accent);
+        border-radius: 50%; animation: startup-spin 800ms linear infinite; }
+      @keyframes startup-spin { to { transform: rotate(360deg); } }
+      .startup-status { margin: 0; min-height: 1.5em; color: var(--startup-muted); font-size: .82rem; }
+      .startup-screen[data-phase="current"] .startup-status { color: var(--startup-green); }
+      .startup-screen[data-phase="offline"] .startup-spinner, .startup-screen[data-phase="unavailable"] .startup-spinner,
+      .startup-screen[data-phase="storage"] .startup-spinner, .startup-screen[data-phase="current"] .startup-spinner { display: none; }
+      .startup-help { position: absolute; inset: calc(100% + 13px) 0 auto; }
+      .startup-help p { margin: 0 0 12px; color: var(--startup-muted); font-size: .86rem; }
+      .startup-retry { padding: 9px 15px; color: var(--startup-text); border: 1px solid var(--startup-muted); border-radius: 12px;
+        background: var(--startup-bg); font: inherit; font-size: .86rem; font-weight: 650; }
+      .startup-screen [hidden] { display: none; }
+      @media (prefers-reduced-motion: reduce) { .startup-screen { transition: none; } .startup-spinner { animation: none; } }
+    </style>
   </head>
   <body>
+    <section class="startup-screen" id="startup-screen" data-phase="training" aria-label="Запуск приложения">
+      <div class="startup-brand">
+        <img src="%BASE_URL%icons/icon-192.png" width="82" height="82" alt="" fetchpriority="high" />
+        <p class="startup-title">Мой <span>ритм</span></p>
+        <div class="startup-progress" aria-hidden="true">
+          <span class="startup-spinner"></span>
+          <svg id="startup-check" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" hidden><path d="m5 12 4 4L19 6" /></svg>
+        </div>
+        <p class="startup-status" id="startup-status" role="status">Загрузка тренировок…</p>
+        <div class="startup-help" id="startup-help" hidden>
+          <p id="startup-help-text"></p>
+          <button type="button" class="startup-retry" id="startup-retry">Повторить подключение</button>
+        </div>
+      </div>
+    </section>
+    <script>
+      (() => {
+        const screen = document.getElementById('startup-screen');
+        const status = document.getElementById('startup-status');
+        if (!navigator.onLine) {
+          screen.dataset.phase = 'offline';
+          status.textContent = 'Автономный режим';
+        } else {
+          try {
+            if (/^[a-f0-9-]{36}$/i.test(localStorage.getItem('my-rhythm-offline-account') || '')) {
+              screen.dataset.phase = 'connect';
+              status.textContent = 'Подключение к серверу…';
+            }
+          } catch { /* Local startup is still available. */ }
+        }
+        const unavailable = () => {
+          if (screen.dataset.managed) return;
+          screen.dataset.phase = navigator.onLine ? 'unavailable' : 'offline';
+          status.textContent = navigator.onLine ? 'Нет соединения с сервером' : 'Автономный режим';
+          document.getElementById('startup-help-text').textContent = 'Ресурсы приложения пока не загрузились. Проверьте соединение и попробуйте снова.';
+          document.getElementById('startup-help').hidden = false;
+        };
+        addEventListener('error', event => {
+          if (event.target instanceof HTMLScriptElement && event.target.type === 'module') unavailable();
+        }, true);
+        setTimeout(unavailable, 12000);
+        document.getElementById('startup-retry').addEventListener('click', () => {
+          if (!screen.dataset.managed) location.reload();
+        });
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
