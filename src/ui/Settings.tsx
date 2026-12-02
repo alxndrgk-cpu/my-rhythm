@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Bell, Cloud, Database, Download, Dumbbell, Globe2, Monitor, Moon, Sun, Upload, X } from 'lucide-react'
+import { Bell, Check, Cloud, Database, Download, Dumbbell, Globe2, Monitor, Moon, Sun, Upload, X } from 'lucide-react'
 import { EQUIPMENT, numberFmt, todayAt, ZONE, type Preferences, type Program } from '../../supabase/functions/_shared/rhythm/model.ts'
 import { download, exportBackup, importBackup } from '../data/backup'
-import { pushConfigured, subscribePush, supabase, testPush, unsubscribePush } from '../data/cloud'
+import { pushConfigured, readPushStatus, subscribePush, supabase, testPush, unsubscribePush, type PushStatus } from '../data/cloud'
 import { readLocal } from '../data/local'
 import type { Rhythm } from '../data/useRhythm'
 import { historyCsv } from '../domain/training'
@@ -18,6 +18,12 @@ export function Settings({ data }: { data: Rhythm }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [offlineReady, setOfflineReady] = useState(Boolean(navigator.serviceWorker?.controller))
+  const [push, setPush] = useState<{ userId: string; online: boolean; status: PushStatus }>()
+  const userId = data.account?.id
+  const online = data.online
+  const pushStatus = userId && pushConfigured
+    ? push?.userId === userId && push.online === online ? push.status : 'checking'
+    : 'disconnected'
   const file = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const worker = navigator.serviceWorker
@@ -26,6 +32,31 @@ export function Settings({ data }: { data: Rhythm }) {
     update()
     return () => worker?.removeEventListener('controllerchange', update)
   }, [])
+  useEffect(() => {
+    if (!userId || !pushConfigured) { setPush(undefined); return }
+    if (busy) return
+    const worker = navigator.serviceWorker
+    let pending: AbortController | undefined
+    const refresh = () => {
+      pending?.abort()
+      const request = new AbortController()
+      pending = request
+      void readPushStatus(userId, online, request.signal).then(status => {
+        if (!request.signal.aborted) setPush({ userId, online, status })
+      })
+    }
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh() }
+    refresh()
+    worker?.addEventListener('controllerchange', refresh)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      pending?.abort()
+      worker?.removeEventListener('controllerchange', refresh)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [userId, online, busy])
   const action = async (task: () => Promise<string>) => {
     setBusy(true); setError(''); setStatus('')
     try { setStatus(await task()) } catch (cause) {
@@ -107,12 +138,15 @@ export function Settings({ data }: { data: Rhythm }) {
             if (await preferences({ ...data.preferences, morning: { ...data.preferences.morning, time: reminderEdits.morning || data.preferences.morning.time },
               evening: { ...data.preferences.evening, time: reminderEdits.evening || data.preferences.evening.time } })) { setReminderEdits({}); setStatus('Время напоминаний сохранено.') }
           }}>Сохранить время</button>}
-        <p className="muted">Для Web Push нужен вход в облако. На iPhone установите приложение через Safari и откройте его с домашнего экрана.</p>
+        {pushStatus === 'disconnected' && <p className="muted">Для Web Push нужен вход в облако. На iPhone установите приложение через Safari и откройте его с домашнего экрана. Подключите это устройство и разрешите уведомления.</p>}
+        {pushStatus === 'unavailable' && <p className="muted" role="status">{online ? 'Не удалось проверить подписку. Попробуйте ещё раз.' : 'Статус подписки можно проверить при подключении к интернету.'}</p>}
         {!pushConfigured && <p className="notice">Сервер Web Push пока не настроен.</p>}
         <div className="stack compact">
-          <button className="button primary" disabled={busy || !data.account || !pushConfigured || !data.online} onClick={() => action(async () => {
+          {pushStatus === 'connected' && <p className="push-connected" role="status"><Check size={19} aria-hidden="true" />Устройство подключено</p>}
+          {pushStatus === 'checking' && <p className="muted" role="status">Проверяем подписку…</p>}
+          {(pushStatus === 'disconnected' || pushStatus === 'unavailable') && <button className="button primary" disabled={busy || !data.account || !pushConfigured || !data.online} onClick={() => action(async () => {
             await subscribePush(data.account!.id); await data.sync(); return 'Это устройство подключено к напоминаниям.'
-          })}>Подключить это устройство</button>
+          })}>Подключить это устройство</button>}
           <button className="button secondary" disabled={busy || !data.account || !pushConfigured || !data.online} onClick={() => action(async () => {
             await testPush(); return 'Сервер отправил тестовое уведомление.'
           })}>Проверить уведомления</button>

@@ -51,13 +51,42 @@ async function registration() {
   if (!sw?.active) throw new Error('Откройте собранную PWA и дождитесь активации Service Worker.')
   return sw
 }
+function vapidKeyBytes(key: string) {
+  return Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(key.length / 4) * 4, '=')), c => c.charCodeAt(0))
+}
+
+export type PushStatus = 'connected' | 'disconnected' | 'unavailable'
+
+export async function readPushStatus(userId: string, online: boolean, signal: AbortSignal): Promise<PushStatus> {
+  if (!supabase || !vapid) return 'disconnected'
+  try { webPushSupport() } catch { return 'disconnected' }
+  if (Notification.permission !== 'granted') return 'disconnected'
+
+  try {
+    const sw = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
+    if (!sw?.active) return 'disconnected'
+    const subscription = await sw.pushManager.getSubscription()
+    if (!subscription || (subscription.expirationTime != null && subscription.expirationTime <= Date.now())) return 'disconnected'
+    const currentKey = subscription.options.applicationServerKey
+    if (currentKey && new Uint8Array(currentKey).toString() !== vapidKeyBytes(vapid).toString()) return 'disconnected'
+    if (!online) return 'unavailable'
+
+    const { data, error } = await supabase.from('rhythm_subscriptions').select('endpoint')
+      .eq('user_id', userId).eq('endpoint', subscription.endpoint).abortSignal(signal).maybeSingle()
+    if (error) return 'unavailable'
+    return data ? 'connected' : 'disconnected'
+  } catch {
+    return 'unavailable'
+  }
+}
+
 export async function subscribePush(userId: string) {
   webPushSupport()
   if (!supabase || !vapid) throw new Error('Сначала настройте облако и публичный ключ Web Push.')
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') throw new Error('Разрешите уведомления в настройках устройства и повторите попытку.')
   const sw = await registration()
-  const bytes = Uint8Array.from(atob(vapid.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(vapid.length / 4) * 4, '=')), c => c.charCodeAt(0))
+  const bytes = vapidKeyBytes(vapid)
   let subscription = await sw.pushManager.getSubscription()
   const currentKey = subscription?.options.applicationServerKey
   if (subscription && currentKey && new Uint8Array(currentKey).toString() !== bytes.toString()) {
