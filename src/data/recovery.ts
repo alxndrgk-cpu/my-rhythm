@@ -3,6 +3,7 @@ import { cleanRecoveryUrl, readRecoveryLink, type RecoveryLink } from '../domain
 let sequence = 0
 
 export function captureRecoveryLink(): { link: RecoveryLink; sequence: number } | null {
+  if (typeof window === 'undefined' || !window.location?.href || !window.history?.replaceState) return null
   const url = new URL(window.location.href)
   const recovery = readRecoveryLink(url)
   if (!recovery) return null
@@ -10,4 +11,4 @@ export function captureRecoveryLink(): { link: RecoveryLink; sequence: number } 
   return { link: recovery, sequence: ++sequence }
 }
 
-export const incomingRecovery = typeof window !== 'undefined' ? captureRecoveryLink() : null
+export const incomingRecovery = captureRecoveryLink()
