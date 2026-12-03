@@ -54,13 +54,15 @@ async function records(userId: string) {
     if (result.error) throw result.error
     const rows = result.data as Row[]
     records.push(...rows.map(row => ({ key: row.record_key, kind: row.kind, version: row.version, writer: row.writer, value: row.payload } as Entry)))
-    if (rows.length < 500) return unpack(records)
+    if (rows.length < 500) return records
     last = rows[rows.length - 1].record_key
   }
 }
 async function processUser(userId: string, subs: Subscription[], now: Date, access: PushAccess) {
   if (access.enabled && access.status !== 'active') return { sent: 0, failures: 0 }
-  const reminders = [...dueReminders(await records(userId), now), ...dueAccessNotices(access, now)]
+  const [entries, owner] = await Promise.all([records(userId), admin.rpc('rhythm_admin_owner', { p_user: userId })])
+  if (owner.error) throw owner.error
+  const reminders = [...dueReminders(unpack(entries, owner.data === true), now), ...dueAccessNotices(access, now)]
   const outcomes = await Promise.allSettled(reminders.flatMap(({ kind, date, body }) => subs.map(async sub => {
     const claim = await admin.from('rhythm_notifications').insert({ user_id: userId, endpoint: sub.endpoint, target_day: date, kind })
     if (claim.error?.code === '23505' || claim.error?.code === '23503') return 'skipped'

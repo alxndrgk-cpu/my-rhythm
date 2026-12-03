@@ -38,11 +38,12 @@ const monday = (date: string) => addDays(date, -weekday(date))
 
 export interface Schedule { plans: Map<string, Plan>; warnings: string[] }
 export function buildSchedule(program: Program, exercises: Map<string, Exercise>, overrides: Record<string, Plan>, history: History[],
-  drafts: Session[], today: string, until: string): Schedule {
-  const start = today < START ? START : today
-  const first = start < '2026-12-04' ? START : monday(start)
+  drafts: Session[], today: string, until: string, legacyStarter = false): Schedule {
+  const start = legacyStarter && today < START ? START : today
+  const first = legacyStarter && start < '2026-12-04' ? START : monday(start)
   const plans = new Map<string, Plan>()
   const warnings = new Set<string>()
+  if (program.setupPending) return { plans: new Map(Object.entries(overrides)), warnings: [] }
   const hasEquipment = (exercise: Exercise) => exercise.equipment.every(item => item === 'Без оборудования' || program.equipment.includes(item))
   const active = program.selected.flatMap(id => {
     const exercise = exercises.get(id)
@@ -87,10 +88,10 @@ export function buildSchedule(program: Program, exercises: Map<string, Exercise>
   }
   const preset = exercises.get('pushup-choice')
   const seedPush = program.manualChoices ? active.filter(item => item.family === 'pushup')[0] : preset
-  if (seedPush && !history.some(item => item.date === '2026-12-02') && !drafts.some(item => item.date === '2026-12-02')) {
+  if (legacyStarter && seedPush && !history.some(item => item.date === '2026-12-02') && !drafts.some(item => item.date === '2026-12-02')) {
     plans.set('2026-12-02', { date: '2026-12-02', status: 'planned', items: [prescription(seedPush, program)] })
   }
-  plans.set('2026-12-03', { date: '2026-12-03', status: 'recovery', items: [], note: 'День восстановления по исходному плану.' })
+  if (legacyStarter) plans.set('2026-12-03', { date: '2026-12-03', status: 'recovery', items: [], note: 'День восстановления по исходному плану.' })
   for (const [date, plan] of Object.entries(overrides)) plans.set(date, plan)
 
   const occupied = new Set([...history, ...drafts].map(item => item.date))
@@ -127,7 +128,7 @@ export function buildSchedule(program: Program, exercises: Map<string, Exercise>
       if (date >= start && explicit.status === 'planned') for (const item of explicit.items) lastScheduled.set(item.exerciseId, date)
       continue
     }
-    if (date < start || date < '2026-12-04') continue
+    if (date < start || (legacyStarter && date < '2026-12-04')) continue
 
     const week = monday(date)
     const weekCount = weekCounts.get(week) ?? 0

@@ -34,7 +34,8 @@ describe('IndexedDB, история и резервная копия', () => {
     const items = structuredClone(initialHistory.items)
     items[0].sets[0].done = true
     items[0].sets[0].actual = { weight: 8, reps: 12, seconds: 0 }
-    await editLocalRun(id, initialHistory, items)
+    await expect(editLocalRun(id, initialHistory, items)).rejects.toThrow('тренировка уже изменилась')
+    await editLocalRun(id, initialHistory, items, undefined, true)
     expect(unpack((await readLocal(id)).entries).history).toEqual([expect.objectContaining({ id: initialHistory.id,
       startedAt: 0, endedAt: 0, status: 'partial', editRevision: 1 })])
   })
@@ -50,7 +51,7 @@ describe('IndexedDB, история и резервная копия', () => {
     const snapshot = unpack((await readLocal(id)).entries)
     expect(snapshot.drafts).toHaveLength(0)
     expect(snapshot.history.find(item => item.id === run.id)?.items[0].sets[0].actual.weight).toBe(7)
-    expect(unpack((await readLocal(newId())).entries).history.map(item => item.id)).toEqual([initialHistory.id])
+    expect(unpack((await readLocal(newId())).entries).history).toEqual([])
   })
   it('объединяет параллельные изменения, отдельно сохраняя две тренировки', async () => {
     const id = newId()
@@ -67,7 +68,7 @@ describe('IndexedDB, история и резервная копия', () => {
     await mergeLocal(id, [{ ...saved, version: saved.version + 10, value: { ...saved.value, comment: 'Перезапись' } }])
     expect((await readLocal(id)).entries).toEqual(before)
     expect(importBackup(exportBackup(before)).entries).toEqual(JSON.parse(JSON.stringify(before)))
-    expect(unpack(before).history).toHaveLength(3)
+    expect(unpack(before).history).toHaveLength(2)
   })
   it('сохраняет один результат при завершении одного черновика из двух вкладок', async () => {
     const id = newId()
@@ -111,5 +112,23 @@ describe('IndexedDB, история и резервная копия', () => {
     await mutate(id, [{ kind: 'preferences', id: 'main', value: { ...defaultPreferences, theme: 'system' } }])
     await mergeLocal(id, importBackup(exportBackup(old.entries)).entries)
     expect(unpack((await readLocal(id)).entries).preferences.theme).toBe('system')
+  })
+  it('хранит пустой облачный профиль отдельно от чужой истории и настроек', async () => {
+    const owner = newId(), newcomer = newId()
+    await mutate(owner, [{ kind: 'program', id: 'main', value: defaultProgram },
+      { kind: 'preferences', id: 'main', value: { ...defaultPreferences, theme: 'light' } }])
+    await mergeRemote(newcomer, [])
+    const fresh = await readLocal(newcomer)
+    expect(fresh).toMatchObject({ id: newcomer, entries: [], cloudLoaded: true })
+    expect(unpack(fresh.entries)).toMatchObject({ history: [], plans: {}, drafts: [],
+      program: { setupPending: true, selected: [], targets: {}, weights: [] }, preferences: { theme: 'dark', morning: { enabled: false } } })
+    expect(unpack((await readLocal(owner)).entries, true)).toMatchObject({ program: defaultProgram,
+      preferences: { theme: 'light' }, history: [initialHistory] })
+    const draftPlan = await mutate(newcomer, [{ kind: 'program', id: 'main', value: { ...unpack([]).program, selected: ['squat'] } }])
+    expect(unpack(importBackup(exportBackup(draftPlan.entries)).entries).program.setupPending).toBe(true)
+    await rememberForecast(newcomer, '2026-12-02', [plan])
+    await mutate(newcomer, [{ kind: 'program', id: 'main', value: { ...unpack(draftPlan.entries).program, setupPending: false } }])
+    const afterSetup = await rememberForecast(newcomer, '2026-12-03', [])
+    expect(afterSetup.entries.some(entry => entry.kind === 'plan')).toBe(false)
   })
 })

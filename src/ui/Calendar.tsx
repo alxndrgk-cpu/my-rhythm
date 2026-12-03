@@ -28,12 +28,13 @@ export function Calendar({ data, date, launch, editWorkout }: { data: Rhythm; da
   const [error, setError] = useState('')
   const lastDay = addDays(shiftMonth(month, 1), -1)
   const schedule = useMemo(() => lastDay < addDays(data.today, 75) ? data.schedule :
-    buildSchedule(data.program, data.exercises, data.plans, data.history, data.drafts, data.today, lastDay),
-    [data.schedule, lastDay, data.today, data.program, data.exercises, data.plans, data.history, data.drafts])
+    buildSchedule(data.program, data.exercises, data.plans, data.history, data.drafts, data.today, lastDay, data.legacyStarter),
+    [data.schedule, lastDay, data.today, data.program, data.exercises, data.plans, data.history, data.drafts, data.legacyStarter])
   const histories = new Map<string, typeof data.history>()
   for (const run of data.history) histories.set(run.date, [...(histories.get(run.date) ?? []), run])
   const draftDates = new Set(data.drafts.map(item => item.date))
-  const dateStatus = (key: string) => workoutDayStatus(histories.get(key) ?? [], schedule.plans.get(key), draftDates.has(key))
+  const dateStatus = (key: string) => data.program.setupPending && !histories.has(key) && !schedule.plans.has(key) && !draftDates.has(key)
+    ? undefined : workoutDayStatus(histories.get(key) ?? [], schedule.plans.get(key), draftDates.has(key))
   const plan = schedule.plans.get(selected)
   const logs = histories.get(selected) ?? []
   const draft = data.drafts.find(item => item.date === selected)
@@ -62,7 +63,7 @@ export function Calendar({ data, date, launch, editWorkout }: { data: Rhythm; da
   async function movePlan() {
     if (!plan || !move) return
     if (move < data.today || move === selected || move > maxYear + '-12-31') { setError('Выберите другую допустимую будущую дату.'); return }
-    const candidate = buildSchedule(data.program, data.exercises, data.plans, data.history, data.drafts, data.today, move).plans.get(move)
+    const candidate = buildSchedule(data.program, data.exercises, data.plans, data.history, data.drafts, data.today, move, data.legacyStarter).plans.get(move)
     if ((candidate?.status === 'planned' && candidate.items.length) || histories.has(move) || data.drafts.some(item => item.date === move)) {
       setError('Эта дата занята. Выберите свободный день.'); return
     }
@@ -89,18 +90,18 @@ export function Calendar({ data, date, launch, editWorkout }: { data: Rhythm; da
             const day = addDays(gridStart, index)
             const current = day === data.today
             const state = dateStatus(day)
-            return <button key={day} className={'calendar-day ' + state + (day === selected ? ' selected' : '') +
+            return <button key={day} className={'calendar-day ' + (state ?? '') + (day === selected ? ' selected' : '') +
               (current ? ' current' : '') + (monthStart(day) !== month ? ' outside' : '')} aria-pressed={day === selected}
-              aria-current={current ? 'date' : undefined} aria-description={STATUS[state]} aria-label={fmtDate(day, { day: 'numeric', month: 'long' })} onClick={() => {
+              aria-current={current ? 'date' : undefined} aria-description={state ? STATUS[state] : 'Нет тренировок'} aria-label={fmtDate(day, { day: 'numeric', month: 'long' })} onClick={() => {
                 setSelected(day); setMonth(monthStart(day)); setMove(''); setError('')
-              }}><span>{Number(day.slice(-2))}</span><i /></button>
+              }}><span>{Number(day.slice(-2))}</span>{state && <i />}</button>
           })}
         </div>
         <div className="calendar-legend">{(['planned','complete','partial','skipped','recovery'] as const).map(item => <StatusPill key={item} status={item} />)}</div>
       </section>
       <section className="card calendar-detail">
         <div className="section-head"><h2>{fmtDate(selected, { day: 'numeric', month: 'long' })}</h2><CalendarDays size={20} className="accent" /></div>
-        <StatusPill status={status} />
+        {status && <StatusPill status={status} />}
         {plan?.note && <p className="muted">{plan.note}</p>}
         {logs.map(run => <div className="day-log" key={run.id}>
           {logs.length > 1 && <StatusPill status={run.status} />}
@@ -120,13 +121,13 @@ export function Calendar({ data, date, launch, editWorkout }: { data: Rhythm; da
         {!logs.length && (draft ? draft.items.map(item => <WorkoutItemRow item={item} key={item.exercise.id} />) : plan?.items.length ? plan.items.map(target => <div className="lined-row" key={target.exerciseId}>
           <span className="feature-icon"><Dumbbell size={19} /></span><div><strong>{data.exercises.get(target.exerciseId)?.name}</strong>
             <Summary target={target} exercise={data.exercises.get(target.exerciseId)} /></div></div>) :
-          <Empty>{selected < START ? 'Программа начинается 1 декабря 2026 года.' : 'На этот день нет тренировки.'}</Empty>)}
+          <Empty>{data.legacyStarter && selected < START ? 'Программа начинается 1 декабря 2026 года.' : 'На этот день нет тренировки.'}</Empty>)}
         {error && !editor && <p className="notice error" role="alert">{error}</p>}
         {data.access.canWrite && <div className="stack compact calendar-actions">
           {draft ? !logs.length && <button className="button primary" onClick={() => launch(plan ?? blank)}><Play size={17} />Продолжить</button> :
             !logs.length && plan?.status === 'planned' && plan.items.length > 0 && selected <= data.today &&
               <button className="button primary" onClick={() => launch(plan)}><Play size={17} />Начать тренировку</button>}
-          {!logs.length && !draft && selected >= START && <button className="button secondary" onClick={openEditor}>
+          {!data.program.setupPending && !logs.length && !draft && (!data.legacyStarter || selected >= START) && <button className="button secondary" onClick={openEditor}>
             {plan?.items.length ? <Pencil size={17} /> : <Plus size={17} />}{plan?.items.length ? 'Редактировать план' : 'Добавить тренировку'}</button>}
           {!logs.length && !draft && plan?.status === 'planned' && !!plan.items.length && <>
             <button className="button quiet" onClick={() => void data.save([{ kind: 'plan', id: selected, value: { ...plan, status: 'skipped', note: 'Отмечено вручную.' } }])}>Пропустить</button>

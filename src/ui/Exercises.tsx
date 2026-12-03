@@ -77,7 +77,8 @@ export function Exercises({ data }: { data: Rhythm }) {
         <div><dt>Оборудование</dt><dd>{detail.equipment.join(', ')}</dd></div><div><dt>Сложность</dt><dd>{detail.difficulty}</dd></div>
         <div><dt>Измерение</dt><dd>{metricLabel[detail.metric]}</dd></div></dl>
       <div className="subcard"><strong>Восстановление</strong><p className="muted">{detail.recovery}</p></div>
-      <h3>Плановая нагрузка</h3>{data.access.canWrite ? <EditTarget key={detail.id} exercise={detail} data={data} /> : <Summary target={prescription(detail, data.program)} exercise={detail} />}
+      <h3>Плановая нагрузка</h3>{data.program.setupPending && !data.program.targets[detail.id] ? <p className="muted">Задайте нагрузку при настройке своей программы.</p> :
+        data.access.canWrite ? <EditTarget key={detail.id} exercise={detail} data={data} /> : <Summary target={prescription(detail, data.program)} exercise={detail} />}
       <button className="button secondary" disabled={working || !data.access.canWrite} onClick={() => select(detail)}>{data.program.selected.includes(detail.id) ? 'Убрать из программы' : 'Добавить в программу'}</button>
     </div></Modal>}
     {builder && <Modal title="Параметры программы" onClose={() => setBuilder(undefined)}><form className="stack" onSubmit={async event => {

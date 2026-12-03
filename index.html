@@ -16,7 +16,8 @@
     <title>Мой ритм</title>
     <script>
       try {
-        const theme = localStorage.getItem('my-rhythm-theme');
+        const profile = localStorage.getItem('my-rhythm-offline-account') || 'guest';
+        const theme = localStorage.getItem('my-rhythm-theme:' + profile);
         if (theme === 'light' || (theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches)) {
           document.documentElement.dataset.theme = 'light';
           document.querySelector('meta[name="theme-color"]').content = '#f1f3f6';

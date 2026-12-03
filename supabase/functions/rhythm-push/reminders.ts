@@ -25,7 +25,7 @@ export function dueReminders(user: ReturnType<typeof unpack>, now: Date) {
   if (!kinds.length) return []
 
   const exercises = exerciseMap(user.exercises)
-  const { plans } = buildSchedule(user.program, exercises, user.plans, user.history, user.drafts, today, tomorrow)
+  const { plans } = buildSchedule(user.program, exercises, user.plans, user.history, user.drafts, today, tomorrow, user.legacyStarter)
   return kinds.flatMap(kind => {
     const date = kind === 'morning' ? today : tomorrow
     const plan = plans.get(date)

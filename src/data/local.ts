@@ -3,7 +3,7 @@ import { newId, type History, type Plan, type WorkoutItem } from '../../supabase
 import { reviseHistory } from '../domain/training'
 
 export type RunEntry = Extract<Entry, { kind: 'run' }>
-interface Snapshot { id: string; entries: Entry[]; writer: string; forecast: Plan[]; archivedRuns?: RunEntry[] }
+interface Snapshot { id: string; entries: Entry[]; writer: string; forecast: Plan[]; archivedRuns?: RunEntry[]; cloudLoaded?: true }
 let opening: Promise<IDBDatabase> | undefined
 function database() {
   if (!opening) opening = new Promise<IDBDatabase>((resolve, reject) => {
@@ -39,11 +39,11 @@ export async function profile(id: string, update?: (old: Snapshot) => Snapshot):
   })
 }
 export type RunStamp = Pick<RunEntry, 'version' | 'writer'>
-export function editLocalRun(id: string, original: History, items: WorkoutItem[], expected?: RunStamp) {
+export function editLocalRun(id: string, original: History, items: WorkoutItem[], expected?: RunStamp, legacyStarter = false) {
   return profile(id, old => {
     const key = entryKey('run', original.id)
     const saved = old.entries.find((entry): entry is RunEntry => entry.kind === 'run' && entry.key === key)
-    const current = saved?.value ?? (!expected && original.id === initialHistory.id ? initialHistory : undefined)
+    const current = saved?.value ?? (legacyStarter && !expected && original.id === initialHistory.id ? initialHistory : undefined)
     if (!current || saved?.version !== expected?.version || saved?.writer !== expected?.writer ||
       (current.unconfirmed && old.entries.some(entry => entry.kind === 'run' && entry.value?.date === current.date))) {
       throw new Error('Эта тренировка уже изменилась. Закройте редактор и откройте её заново.')
@@ -54,20 +54,27 @@ export function editLocalRun(id: string, original: History, items: WorkoutItem[]
   })
 }
 export const readLocal = (id: string) => profile(id)
+function withEntries(old: Snapshot, entries: Entry[]): Snapshot {
+  const previous = old.entries.find(entry => entry.kind === 'program' && entry.value)
+  const current = entries.find(entry => entry.kind === 'program' && entry.value)
+  const firstSetup = current?.kind === 'program' && current.value?.setupPending === false &&
+    (!previous || (previous.kind === 'program' && previous.value?.setupPending === true))
+  return { ...old, entries, forecast: firstSetup ? [] : old.forecast }
+}
 export function mutate(id: string, changes: Mutation[]) {
   return profile(id, old => {
     let version = Math.max(Date.now(), ...old.entries.map(x => x.version)) + 1
     const entries = changes.map(change => ({
       kind: change.kind, key: entryKey(change.kind, change.id), version: version++, writer: old.writer, value: change.value,
     } as Entry))
-    return { ...old, entries: mergeEntries(old.entries, entries) }
+    return withEntries(old, mergeEntries(old.entries, entries))
   })
 }
 const runIdentity = (entry: RunEntry) => JSON.stringify([entry.key, entry.writer, entry.version])
 const mergeArchives = (base: RunEntry[], incoming: RunEntry[]) => [...new Map([...base, ...incoming].map(entry => [runIdentity(entry), entry])).values()]
 
-export const mergeLocal = (id: string, incoming: Entry[], archives: RunEntry[] = []) => profile(id, old => ({ ...old,
-  entries: mergeEntries(old.entries, incoming), archivedRuns: mergeArchives(old.archivedRuns ?? [], archives),
+export const mergeLocal = (id: string, incoming: Entry[], archives: RunEntry[] = []) => profile(id, old => ({
+  ...withEntries(old, mergeEntries(old.entries, incoming)), archivedRuns: mergeArchives(old.archivedRuns ?? [], archives),
 }))
 
 export function mergeRemote(id: string, incoming: Entry[]) {
@@ -80,7 +87,7 @@ export function mergeRemote(id: string, incoming: Entry[]) {
       displaced.push(entry)
       return false
     })
-    return { ...old, entries: mergeEntries(keep, incoming), archivedRuns: mergeArchives(old.archivedRuns ?? [], displaced) }
+    return { ...withEntries(old, mergeEntries(keep, incoming)), cloudLoaded: true, archivedRuns: mergeArchives(old.archivedRuns ?? [], displaced) }
   })
 }
 export function rememberForecast(id: string, today: string, plans: Plan[]) {

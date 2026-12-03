@@ -9,12 +9,16 @@ const plan = (date: string, exerciseId: string): Plan => ({
   date, status: 'planned', items: [{ exerciseId, weight: 8, reps: 12, sets: 3, seconds: 0, rest: 75 }],
 })
 const user = () => {
-  const profile = unpack([])
+  const profile = unpack([], true)
   return { ...profile, program: { ...profile.program, selected: [] },
     plans: { [today]: plan(today, 'pushup-wide'), [tomorrow]: plan(tomorrow, 'curl') } }
 }
 
 describe('Серверные напоминания', () => {
+  it('новый облачный профиль не наследует расписание или включённые напоминания', () => {
+    expect(dueReminders(unpack([]), new Date('2026-12-02T01:00:00Z'))).toEqual([])
+    expect(dueReminders(unpack([], true), new Date('2026-12-02T01:00:00Z'))).toHaveLength(1)
+  })
   it('в 09:00 Иркутска называет разновидность из плана на сегодня', () => {
     expect(dueReminders(user(), new Date('2026-12-08T01:00:00Z'))).toEqual([
       { kind: 'morning', date: today, body: 'Сегодня тренировка: отжимания с широкой постановкой рук' },

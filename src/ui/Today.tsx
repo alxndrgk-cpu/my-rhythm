@@ -12,6 +12,7 @@ export function Today({ data, launch, resume, editWorkout }: Props) {
   const draft = drafts.find(item => item.date === today)
   const planned = plan?.status === 'planned' && plan.items.length > 0 && !logs.length
   const status = workoutDayStatus(logs, plan, !!draft)
+  const noProgram = !!data.program.setupPending && !plan && !logs.length && !draft
   const begin = addDays(today, -weekday(today))
   const week = Array.from({ length: 7 }, (_, i) => addDays(begin, i))
   const month = monthStart(today)
@@ -27,7 +28,7 @@ export function Today({ data, launch, resume, editWorkout }: Props) {
   const items = plan?.items ?? []
   const actualItems = logs[0]?.items
   const heroItems = draft?.items ?? actualItems
-  const title = draft ? 'Тренировка в процессе' : status === 'complete' ? 'Тренировка выполнена' : status === 'partial' ? 'Тренировка завершена частично' :
+  const title = noProgram ? 'Ваш график пока пуст' : draft ? 'Тренировка в процессе' : status === 'complete' ? 'Тренировка выполнена' : status === 'partial' ? 'Тренировка завершена частично' :
     status === 'skipped' ? 'Тренировка пропущена' : planned ?
       items.length === 1 ? exercises.get(items[0].exerciseId)?.name ?? 'Тренировка' : 'Силовая тренировка' : 'День восстановления'
   return <>
@@ -36,9 +37,9 @@ export function Today({ data, launch, resume, editWorkout }: Props) {
       <section className="today-column">
         <article className="hero">
           <div className="hero-content">
-            <div className="hero-meta"><span className="hero-tag">{planned || draft || logs.length ? <Flame size={15} /> : <MoonStar size={15} />}{planned || draft || logs.length ? 'ТРЕНИРОВКА ДНЯ' : 'ВОССТАНОВЛЕНИЕ'}</span></div>
+            {!noProgram && <div className="hero-meta"><span className="hero-tag">{planned || draft || logs.length ? <Flame size={15} /> : <MoonStar size={15} />}{planned || draft || logs.length ? 'ТРЕНИРОВКА ДНЯ' : 'ВОССТАНОВЛЕНИЕ'}</span></div>}
             <h2>{title}</h2>
-            <p>{draft ? 'Подходы сохранены. Продолжите с того места, где остановились.' :
+            <p>{noProgram ? 'Календарь появится после настройки программы.' : draft ? 'Подходы сохранены. Продолжите с того места, где остановились.' :
               status === 'recovery' ? 'Дайте мышцам время восстановиться перед следующей нагрузкой.' : status === 'skipped' ? 'Откройте календарь, чтобы изменить расписание.' :
               logs.length ? 'Фактические результаты доступны в журнале.' : items.some(item => item.exerciseId === 'pushup-choice') ?
                 'Выберите разновидность отжиманий перед началом.' : items.map(item => exercises.get(item.exerciseId)?.group).filter(Boolean).join(' · ')}</p>
@@ -47,11 +48,11 @@ export function Today({ data, launch, resume, editWorkout }: Props) {
           </div>
         </article>
         <section className="card plan-card">
-          <div className="section-head"><h2>{logs.length ? 'Результаты тренировки' : 'План на сегодня'}</h2><StatusPill status={status} /></div>
+          <div className="section-head"><h2>{logs.length ? 'Результаты тренировки' : 'План на сегодня'}</h2>{!noProgram && <StatusPill status={status} />}</div>
           {heroItems?.length ? heroItems.map(item => <WorkoutItemRow item={item} key={item.exercise.id} />) : items.length ? items.map(item => <div className="lined-row" key={item.exerciseId}>
             <span className="feature-icon"><Dumbbell size={21} /></span>
             <div><strong>{exercises.get(item.exerciseId)?.name ?? 'Упражнение'}</strong><Summary target={item} exercise={exercises.get(item.exerciseId)} /></div>
-          </div>) : <div className="lined-row"><span className="feature-icon"><MoonStar size={21} /></span><div><strong>Пауза в программе</strong><p className="muted">Существенная нагрузка сегодня не запланирована.</p></div></div>}
+          </div>) : <div className="lined-row"><span className="feature-icon"><MoonStar size={21} /></span><div><strong>{noProgram ? 'Тренировок пока нет' : 'Пауза в программе'}</strong><p className="muted">Существенная нагрузка сегодня не запланирована.</p></div></div>}
           {logs.map(run => <div className="day-log" key={run.id}><WorkoutTiming run={run} />
             {data.access.canWrite && <button className="button secondary" onClick={() => editWorkout(run)}><Pencil size={17} />Редактировать тренировку</button>}</div>)}
         </section>
@@ -60,9 +61,10 @@ export function Today({ data, launch, resume, editWorkout }: Props) {
         <section className="card week-card">
           <div className="section-head"><h2>Эта неделя</h2><a href="#calendar" className="icon-button" aria-label="Календарь"><CalendarDays size={18} /></a></div>
           <div className="week-grid">{week.map((date, i) => {
-            const itemStatus = workoutDayStatus(history.filter(item => item.date === date), schedule.plans.get(date), drafts.some(item => item.date === date))
-            return <button key={date} className={'week-date ' + itemStatus + (date === today ? ' current' : '')} aria-label={fmtDate(date, { day: 'numeric', month: 'long' }) + ', ' + STATUS[itemStatus]}
-              onClick={() => go('calendar', date)}><span>{['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]}</span><b>{Number(date.slice(-2))}</b><i /></button>
+            const dateLogs = history.filter(item => item.date === date), datePlan = schedule.plans.get(date), inProgress = drafts.some(item => item.date === date)
+            const itemStatus = data.program.setupPending && !dateLogs.length && !datePlan && !inProgress ? undefined : workoutDayStatus(dateLogs, datePlan, inProgress)
+            return <button key={date} className={'week-date ' + (itemStatus ?? '') + (date === today ? ' current' : '')} aria-label={fmtDate(date, { day: 'numeric', month: 'long' }) + ', ' + (itemStatus ? STATUS[itemStatus] : 'нет тренировок')}
+              onClick={() => go('calendar', date)}><span>{['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]}</span><b>{Number(date.slice(-2))}</b>{itemStatus && <i />}</button>
           })}</div>
           <div className="week-legend"><span><i className="dot complete" /> Выполнено</span><span><i className="dot planned" /> В плане</span><span><i className="dot recovery" /> Отдых</span></div>
         </section>

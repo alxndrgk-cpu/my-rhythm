@@ -14,6 +14,7 @@ import { Exercises } from './Exercises'
 import { Settings } from './Settings'
 import { HistoryEditor, Workout } from './Workout'
 import { useStartupScreen } from './Startup'
+import { ProgramSetup } from './ProgramSetup'
 
 const Progress = lazy(() => import('./Progress').then(module => ({ default: module.Progress })))
 
@@ -33,7 +34,12 @@ export const go = (route: Route, date?: string) => { location.hash = route + (da
 
 export function App() {
   const data = useRhythm()
+  return <ProfileApp key={data.profileId} data={data} />
+}
+
+function ProfileApp({ data }: { data: ReturnType<typeof useRhythm> }) {
   const [route, setRoute] = useState(readRoute)
+  const [setup, setSetup] = useState(false)
   const [active, setActive] = useState<string>()
   const [confirmation, setConfirmation] = useState(false)
   const [choose, setChoose] = useState<{ plan: Plan; startedAt: number }>()
@@ -53,12 +59,12 @@ export function App() {
       const light = data.preferences.theme === 'light' || (data.preferences.theme === 'system' && !system.matches)
       document.documentElement.dataset.theme = light ? 'light' : 'dark'
       document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f1f3f6' : '#101216')
-      try { localStorage.setItem('my-rhythm-theme', data.preferences.theme) } catch { /* The selected theme still applies. */ }
+      try { localStorage.setItem('my-rhythm-theme:' + data.profileId, data.preferences.theme) } catch { /* The selected theme still applies. */ }
     }
     update()
     system.addEventListener('change', update)
     return () => system.removeEventListener('change', update)
-  }, [data.ready, data.startup.complete, data.preferences.theme])
+  }, [data.ready, data.startup.complete, data.preferences.theme, data.profileId])
   useStartupScreen(data.startup, data.retryStartup)
 
   async function open(session: Session) {
@@ -87,7 +93,7 @@ export function App() {
     setActive(undefined)
     setConfirmation(false)
   }
-  const activeDraft = draft && data.access.canWrite && <Workout key={draft.id} data={data} draft={draft} confirmInitial={confirmation || draft.date === initialHistory.date} onClose={finish} />
+  const activeDraft = draft && data.access.canWrite && <Workout key={draft.id} data={data} draft={draft} confirmInitial={confirmation || (data.legacyStarter && draft.date === initialHistory.date)} onClose={finish} />
   return <div className="app-shell" inert={!data.startup.complete}>
     <aside className="sidebar">
       <a href="#today" className="brand" aria-label="Мой ритм — сегодня"><img src={import.meta.env.BASE_URL + 'icons/icon-192.png'} alt="" /><span>Мой<span> ритм</span><small>ДНЕВНИК ТРЕНИРОВОК</small></span></a>
@@ -107,6 +113,10 @@ export function App() {
       {data.ready && data.access.configured && !data.access.canWrite && route.key !== 'settings' && <p className="notice">
         {data.access.status === 'expired' ? 'Срок доступа закончился. ' : data.access.status === 'blocked' ? 'Доступ ограничен. ' : 'Дневник открыт для просмотра. '}
         <a className="text-link" href="#settings">Мой доступ</a></p>}
+      {data.ready && data.program.setupPending && (!!data.account || !data.access.configured) && <section className="card program-banner">
+        <div><h2>Создайте свою программу</h2><p className="muted">Выберите упражнения, нагрузку, дни тренировок и время напоминаний.</p></div>
+        <button className="button secondary" onClick={() => setSetup(true)}>Настроить программу</button>
+      </section>}
       {!data.ready ? <div className="card empty" role="status">Открываем дневник…</div> :
         route.key === 'today' ? <Today data={data} launch={launch} resume={id => setActive(id)} editWorkout={editWorkout} /> :
         route.key === 'calendar' ? <Calendar key={route.date ?? 'month'} data={data} date={route.date} launch={launch} editWorkout={editWorkout} /> :
@@ -115,6 +125,7 @@ export function App() {
           <Progress data={data} editWorkout={editWorkout} /></Suspense> : <Settings data={data} />}
     </main>
     {activeDraft}
+    {setup && data.program.setupPending && <ProgramSetup data={data} onClose={() => setSetup(false)} />}
     {correction && data.access.canWrite && correction.accountId === data.account?.id && <HistoryEditor key={correction.run.id} data={data} run={correction.run}
       onClose={() => setCorrection(undefined)} onSave={items => data.editRun(correction.run, items, correction.stamp)} />}
     {choose && data.access.canWrite && <Modal title="Какие отжимания выполнить?" onClose={() => setChoose(undefined)}>

@@ -21,7 +21,7 @@ export interface Prescription extends Targets { exerciseId: string; sets: number
 export interface Program {
   selected: string[]; days: number[]; perWeek: number; minutes: number; recoveryHours: number
   weights: number[]; equipment: Equipment[]; targets: Record<string, Prescription>
-  manualChoices: boolean
+  manualChoices: boolean; setupPending?: boolean
 }
 export interface Reminder { enabled: boolean; time: string }
 export interface Preferences { theme: 'dark' | 'light' | 'system'; morning: Reminder; evening: Reminder }
@@ -50,6 +50,12 @@ export const defaultProgram: Program = {
 }
 export const defaultPreferences: Preferences = {
   theme: 'dark', morning: { enabled: true, time: '09:00' }, evening: { enabled: true, time: '21:00' },
+}
+export const emptyProgram: Program = {
+  ...defaultProgram, selected: [], weights: [], equipment: ['Без оборудования'], manualChoices: true, setupPending: true,
+}
+export const privatePreferences: Preferences = {
+  ...defaultPreferences, morning: { ...defaultPreferences.morning, enabled: false }, evening: { ...defaultPreferences.evening, enabled: false },
 }
 export function todayAt(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now)

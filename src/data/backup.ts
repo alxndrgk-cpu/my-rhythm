@@ -28,7 +28,7 @@ const reminder = z.object({ enabled: z.boolean(), time: z.string().regex(/^([01]
 const valueSchemas = {
   program: z.object({ selected: z.array(id).max(300), days: z.array(int(6)).max(7), perWeek: z.number().int().min(1).max(7),
     minutes: z.number().int().min(5).max(180), recoveryHours: z.number().min(0).max(168), weights: z.array(num(1000)).max(200),
-    equipment: z.array(gear).max(4), targets: z.record(id, presc), manualChoices: z.boolean() }),
+    equipment: z.array(gear).max(4), targets: z.record(id, presc), manualChoices: z.boolean(), setupPending: z.boolean().optional() }),
   preferences: z.object({ theme: z.enum(['dark','light','system']), morning: reminder, evening: reminder }),
   exercise,
   plan: z.object({ date, status: z.enum(['planned','skipped','recovery']), items: z.array(presc).max(100), note: str.optional() }),

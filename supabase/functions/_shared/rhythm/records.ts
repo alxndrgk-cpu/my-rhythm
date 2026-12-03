@@ -1,4 +1,4 @@
-import { defaultPreferences, defaultProgram, type Exercise, type History, type Plan, type Preferences, type Program, type Session } from './model.ts'
+import { defaultPreferences, defaultProgram, emptyProgram, privatePreferences, type Exercise, type History, type Plan, type Preferences, type Program, type Session } from './model.ts'
 import { catalog } from './catalog.ts'
 
 export interface RecordValue { program: Program; preferences: Preferences; exercise: Exercise; plan: Plan; draft: Session; run: History }
@@ -33,11 +33,11 @@ export function mergeEntries(base: Entry[], incoming: Entry[]) {
   for (const entry of incoming) if (isNewer(entry, result.get(entry.key))) result.set(entry.key, entry)
   return [...result.values()]
 }
-export function unpack(entries: Entry[]) {
-  let program = defaultProgram
-  let preferences = defaultPreferences
+export function unpack(entries: Entry[], legacyStarter = false) {
+  let program = legacyStarter ? defaultProgram : emptyProgram
+  let preferences = legacyStarter ? defaultPreferences : privatePreferences
   const exercises: Exercise[] = []
-  const history = new Map<string, History>([[initialHistory.id, initialHistory]])
+  const history = new Map<string, History>(legacyStarter ? [[initialHistory.id, initialHistory]] : [])
   const plans: Record<string, Plan> = {}
   const drafts: Session[] = []
   for (const entry of entries) {
@@ -46,13 +46,15 @@ export function unpack(entries: Entry[]) {
       case 'program': program = entry.value; break
       case 'preferences': preferences = entry.value; break
       case 'exercise': exercises.push(entry.value); break
-      case 'run': history.set(entry.value.id, entry.value); break
+      case 'run':
+        if (legacyStarter || entry.value.id !== initialHistory.id || !entry.value.unconfirmed) history.set(entry.value.id, entry.value)
+        break
       case 'plan': plans[entry.value.date] = entry.value; break
       case 'draft': drafts.push(entry.value); break
     }
   }
   const runs = [...history.values()]
   const confirmedInitial = runs.some(run => run.date === initialHistory.date && !run.unconfirmed)
-  return { program, preferences, exercises, plans, drafts: drafts.filter(draft => !history.has(draft.id)), history: runs.filter(run => !confirmedInitial || !run.unconfirmed)
+  return { program, preferences, exercises, plans, legacyStarter, drafts: drafts.filter(draft => !history.has(draft.id)), history: runs.filter(run => !confirmedInitial || !run.unconfirmed)
     .sort((a,b) => b.date.localeCompare(a.date) || b.endedAt - a.endedAt) }
 }

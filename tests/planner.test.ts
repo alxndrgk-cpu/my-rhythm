@@ -1,16 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { exerciseMap } from '../supabase/functions/_shared/rhythm/catalog.ts'
-import { defaultProgram, todayAt, type Plan, type Program } from '../supabase/functions/_shared/rhythm/model.ts'
+import { defaultProgram, emptyProgram, todayAt, type Plan, type Program } from '../supabase/functions/_shared/rhythm/model.ts'
 import { buildSchedule, prescription } from '../supabase/functions/_shared/rhythm/planner.ts'
 import { initialHistory } from '../supabase/functions/_shared/rhythm/records.ts'
 
 const catalog = exerciseMap([])
 const changes = (program: Partial<Program>, from = '2026-12-07', until = '2027-02-28', overrides: Record<string, Plan> = {}) =>
-  buildSchedule({ ...defaultProgram, ...program }, catalog, overrides, [initialHistory], [], from, until)
+  buildSchedule({ ...defaultProgram, ...program }, catalog, overrides, [initialHistory], [], from, until, true)
 const planned = (result: ReturnType<typeof changes>, since = '2026-12-07') =>
   [...result.plans.values()].filter(item => item.status === 'planned' && item.date >= since)
 
 describe('Генерация расписания', () => {
+  it('создаёт личный график только после настройки, независимо от исходных дат', () => {
+    const pending = { ...emptyProgram, selected: ['squat'] }
+    const personal = (program: Program) => buildSchedule(program, catalog, {}, [], [], '2026-12-02', '2026-12-09')
+    expect(personal(pending).plans.size).toBe(0)
+    expect(personal({ ...pending, setupPending: false }).plans.get('2026-12-02')?.items[0]?.exerciseId).toBe('squat')
+    expect([...personal({ ...pending, setupPending: false }).plans.values()].every(item => item.items.every(target => target.exerciseId === 'squat'))).toBe(true)
+  })
   it('учитывает предыдущую дату и полночь в Иркутске', () => {
     expect(todayAt(new Date('2026-12-01T15:59:59Z'))).toBe('2026-12-01')
     expect(todayAt(new Date('2026-12-01T16:00:00Z'))).toBe('2026-12-02')
