@@ -84,7 +84,7 @@ export function Registration({ online, documents, onClose }: { online: boolean; 
     finally { setBusy(false) }
   }
   return <Modal title="Регистрация" onClose={() => { if (!busy) onClose() }}>
-    {done ? <p className="notice" role="status">Откройте письмо Supabase и подтвердите адрес. Затем войдите в приложение.</p> : <form className="stack" onSubmit={register}>
+    {done ? <p className="notice" role="status">Откройте письмо от «Моего ритма» и подтвердите адрес. Затем войдите в приложение.</p> : <form className="stack" onSubmit={register}>
       <label className="field"><span>Почта</span><input type="email" required autoComplete="email" maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></label>
       <label className="field"><span>Пароль</span><input type="password" required minLength={8} maxLength={72} autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
       <label className="field"><span>Код приглашения</span><input required maxLength={80} autoComplete="off" autoCapitalize="characters"

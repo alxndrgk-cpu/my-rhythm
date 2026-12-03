@@ -10,10 +10,12 @@ import { normalizeNumericText, parseNumericText } from '../domain/numbers'
 import { Heading, Modal } from './common'
 import { LegalSettings, MyAccess, Registration, useLegal } from './Access'
 import { AdminCard } from './Admin'
+import { PasswordRecoveryRequest } from './PasswordRecovery'
 import { go } from './App'
 
 export function Settings({ data }: { data: Rhythm }) {
   const [registering, setRegistering] = useState(false)
+  const [recovering, setRecovering] = useState(false)
   const documents = useLegal(data.online)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -84,9 +86,11 @@ export function Settings({ data }: { data: Rhythm }) {
       const home = new URL(import.meta.env.BASE_URL, location.origin).href
       const result = register ? await client.auth.signUp({ email, password, options: { emailRedirectTo: home } }) :
         await client.auth.signInWithPassword({ email, password })
-      if (result.error) throw result.error
+      if (result.error) throw Error(register ? 'Не удалось завершить регистрацию. Проверьте данные и попробуйте снова.' :
+        result.error.status && result.error.status < 500 ? 'Не удалось войти. Проверьте почту и пароль или воспользуйтесь восстановлением.' :
+          'Сервис входа временно недоступен. Попробуйте ещё раз.')
       setPassword('')
-      return register && !result.data.session ? 'Откройте письмо Supabase и подтвердите адрес. Затем войдите в приложение.' : 'Вход выполнен.'
+      return register && !result.data.session ? 'Откройте письмо от «Моего ритма» и подтвердите адрес. Затем войдите в приложение.' : 'Вход выполнен.'
     })
   }
   function addWeight(event: FormEvent) {
@@ -183,6 +187,7 @@ export function Settings({ data }: { data: Rhythm }) {
           <div className="inline-form"><button className="button primary" disabled={busy || !data.online} value="login">Войти</button>
             {data.access.configured ? <button type="button" className="button secondary" disabled={busy} onClick={() => setRegistering(true)}>Зарегистрироваться</button>
               : <button className="button secondary" disabled={busy || !data.online} value="signup">Зарегистрироваться</button>}</div>
+          <button className="text-link" type="button" disabled={busy} onClick={() => setRecovering(true)}>Забыли пароль?</button>
         </form> : <p className="muted">Данные сохраняются на этом устройстве. Для входа и синхронизации подключите проект Supabase по инструкции в README.</p>}
       </section>
       <section className="card settings-card">
@@ -201,6 +206,7 @@ export function Settings({ data }: { data: Rhythm }) {
       {data.access.configured && <LegalSettings key={data.account?.id ?? 'guest'} data={data} documents={documents} />}
     </div>
     {registering && !data.account && <Registration online={data.online} documents={documents} onClose={() => setRegistering(false)} />}
+    {recovering && !data.account && <PasswordRecoveryRequest email={email} onClose={() => setRecovering(false)} />}
     {backup && <Modal title="Импорт резервной копии" onClose={() => setBackup(undefined)}>
       <p className="muted">{backup.name}</p><p>Записи из файла будут объединены с этим профилем по версиям. Тренировки с разными идентификаторами сохранятся.</p>
       {error && <p className="notice error" role="alert">{error}</p>}

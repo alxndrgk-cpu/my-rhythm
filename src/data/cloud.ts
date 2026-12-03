@@ -2,11 +2,19 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Entry } from '../../supabase/functions/_shared/rhythm/records.ts'
 import { isNewer } from '../../supabase/functions/_shared/rhythm/records.ts'
 import { parseEntry } from './backup'
+import { incomingRecovery } from './recovery'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const publicKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 const vapid = import.meta.env.VITE_VAPID_PUBLIC_KEY
-export const supabase = url && publicKey ? createClient(url, publicKey) : null
+export const supabase = url && publicKey ? createClient(url, publicKey, { auth: { detectSessionInUrl: !incomingRecovery } }) : null
+export function createRecoveryClient() {
+  if (!url || !publicKey) return null
+  return createClient(url, publicKey, {
+    auth: { storageKey: 'my-rhythm-recovery', persistSession: false, detectSessionInUrl: false, autoRefreshToken: false },
+    global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(12_000) }) },
+  })
+}
 export const pushConfigured = Boolean(supabase && vapid)
 type Row = { record_key: string; kind: Entry['kind']; version: number; writer: string; payload: unknown }
 

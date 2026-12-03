@@ -164,6 +164,10 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; f
 textarea { resize: vertical; min-height: 78px; line-height: 1.45; }
 .field { display: grid; gap: 5px; min-width: 0; }
 .field span, legend { font-size: .86rem; color: var(--muted); font-weight: 660; }
+.recovery-page { display: grid; justify-items: center; align-items: start; min-height: 100dvh; padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+.recovery-card { width: min(100%, 460px); min-width: 0; padding: clamp(16px, 5vw, 28px); overflow-wrap: anywhere; }
+.recovery-card h1 { font-size: clamp(1.3rem, 5vw, 1.75rem); }
+.recovery-card .section-head svg { flex: none; }
 fieldset { min-width: 0; }
 legend { margin-bottom: 6px; }
 .toggle { display: flex; min-height: 38px; align-items: center; gap: 9px; font-size: .94rem; }
